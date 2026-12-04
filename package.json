@@ -35,9 +35,9 @@
     "e2e": "pnpm --filter @fuda/e2e e2e"
   },
   "devDependencies": {
-    "@types/node": "^24.19.2",
+    "@types/node": "^24.19.4",
     "esbuild": "^0.28.2",
-    "fallow": "^3.48.0",
+    "fallow": "^3.51.0",
     "happy-dom": "21.0.4",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
