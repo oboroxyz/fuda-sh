@@ -19,7 +19,7 @@
     "viem": "^2.58.0"
   },
   "devDependencies": {
-    "hardhat": "3.22.0",
+    "hardhat": "3.23.0",
     "vitest": "5.1.0"
   }
 }
