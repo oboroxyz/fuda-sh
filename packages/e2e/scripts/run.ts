@@ -21,13 +21,13 @@ if (unknown.length > 0) {
 }
 const surfaces = named.length === 0 ? ORDER : ORDER.filter((surface) => named.includes(surface))
 
-// The ports are fixed, so a second run (or a verify-fuda stack) would collide.
+// The ports are fixed, so a second run (or a `pnpm verify` stack) would collide.
 const listening = spawnSync('ss', ['-Hltn'], { encoding: 'utf-8' }).stdout
 const busy = [API_PORT, INSPECTOR_PORT, ...surfaces.map((surface) => SURFACES[surface].port)].filter((port) =>
   new RegExp(`:${String(port)}\\s`, 'u').test(listening),
 )
 if (busy.length > 0) {
-  throw new Error(`ports ${busy.join(', ')} are taken, probably by another e2e run or verify-fuda stack`)
+  throw new Error(`ports ${busy.join(', ')} are taken, probably by another e2e run or pnpm verify stack`)
 }
 
 const locks = new Map(

@@ -1,4 +1,4 @@
-"""Repository rules that used to live as prose in AGENTS.md and .agents/rules.
+"""Repository rules that used to live as prose in AGENTS.md and agent rule files.
 
 Each test holds one rule and its failure message says how to comply. They read
 files only, so CI runs them before installing dependencies.
@@ -119,6 +119,17 @@ class FrontendStyleTests(unittest.TestCase):
             imports = re.findall(r"^@import '([^']+)';", (ROOT / f'apps/{app}/src/styles.css').read_text(), re.M)
             self.assertEqual(imports[:2], ['tailwindcss', '@fuda/styles/base.css'], f'apps/{app}/src/styles.css')
 
+    def test_apps_scan_shared_ui_for_classes(self):
+        # Tailwind skips node_modules, so classes used only inside @fuda/ui are
+        # never generated for an app that does not name the package as a source.
+        missing = []
+        for app in ('app', 'dash', 'gate'):
+            deps = json.loads((ROOT / f'apps/{app}/package.json').read_text()).get('dependencies', {})
+            css = (ROOT / f'apps/{app}/src/styles.css').read_text()
+            if '@fuda/ui' in deps and "@source '../../../packages/ui/src';" not in css:
+                missing.append(f'apps/{app}/src/styles.css')
+        self.assertEqual(missing, [], "Add `@source '../../../packages/ui/src';` so Tailwind emits @fuda/ui's classes.")
+
     def test_shared_classes_are_defined_in_base_css(self):
         base = '\n'.join(p.read_text() for p in (ROOT / 'packages/styles').glob('*.css'))
         used = set()
@@ -177,6 +188,27 @@ class DocLinkTests(unittest.TestCase):
             if doc.suffix == '.md' and 'node_modules' not in doc.parts:
                 cited |= set(re.findall(r'\b(\d{4}_[a-z0-9_]+\.sql)\b', doc.read_text()))
         self.assertEqual(sorted(cited - shipped), [])
+
+
+class AccountPassLinkTests(unittest.TestCase):
+    """The account pass list must refuse requirement and address-identity passes,
+    or an account becomes linkable to a licence address (docs/specs/card-requirements.md)."""
+
+    WRITERS = {'apps/api/src/auth/member-passes.ts', 'apps/api/src/issue/issue-offchain.ts'}
+
+    def test_member_passes_has_known_writers_only(self):
+        pattern = re.compile(r'insert\(memberPasses\)|INTO member_passes|INTO \$\{memberPasses\}')
+        writers = {
+            str(p.relative_to(ROOT))
+            for p in tracked('apps/api/src')
+            if p.suffix == '.ts' and not p.name.endswith('.test.ts') and pattern.search(p.read_text())
+        }
+        self.assertEqual(
+            writers - self.WRITERS,
+            set(),
+            'A new writer of member_passes must refuse passes of Cards with requirements or address identity '
+            '(see linkPasses in apps/api/src/auth/member-passes.ts); then add it to WRITERS.',
+        )
 
 
 class GlobTests(unittest.TestCase):

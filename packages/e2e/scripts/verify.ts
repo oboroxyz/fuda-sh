@@ -1,5 +1,5 @@
-// Ad hoc verification on the e2e stack, for agents proving one change (see
-// .agents/skills/verify-fuda/SKILL.md). It starts the stack for one surface,
+// Ad hoc verification on the e2e stack, for proving one change (`pnpm verify`,
+// which runs scripts/fuda-verify). It starts the stack for one surface,
 // reports whether it is worth driving, runs a browser journey that saves
 // evidence, and stops only what it started.
 //

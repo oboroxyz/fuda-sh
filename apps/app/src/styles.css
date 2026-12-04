@@ -1,5 +1,6 @@
 @import 'tailwindcss';
 @import '@fuda/styles/base.css';
+@source '../../../packages/ui/src';
 @import './venue.css';
 @import './member.css';
 
