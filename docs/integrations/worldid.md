@@ -60,25 +60,13 @@ There is no evidence column. fuda does not store the proof. It stores only the n
 
 `BadgeVerifier` is the whole vendor interface: `configured()`, `context()`, `verify()`. No `@worldcoin/*` import exists outside the adapter, and the routes are named after the claim (`/badges/human`), not the vendor. Replacing the verifier behind a kind is not a client-visible change.
 
-The adapter checks everything it can before spending a round trip:
-
-| Check                                                              | Refusal     |
-| ------------------------------------------------------------------ | ----------- |
-| A session proof rather than a uniqueness proof                     | `bad_proof` |
-| `protocol_version` is not `4.0`                                    | `bad_proof` |
-| `environment` is not `production`                                  | `bad_proof` |
-| The proof's `action` is not this deployment's                      | `bad_proof` |
-| `issuer_schema_id` outside `{1: proof_of_human, 9310: mnc}`        | `bad_proof` |
-| A `signal_hash` that is present and does not match the Right's uid | `bad_input` |
-| The portal's verify answers anything but `success: true`           | `bad_proof` |
-
-Each refusal names its reason in the log. Without that reason, a badge that never arrives could come from any of three failures: the page lost the answer, World refused to make a proof, or this adapter refused the proof it was given.
+The adapter refuses everything it can before spending a round trip: a session proof, a protocol other than `4.0`, a non-production environment, another deployment's action, an issuer schema outside the two accepted credentials, a `signal_hash` that does not match the Right's uid, and any portal answer but `success: true`. Each refusal names its reason in the log. Without that reason, a badge that never arrives could come from any of three failures: the page lost the answer, World refused to make a proof, or this adapter refused the proof it was given.
 
 ### 3. The routes
 
 [`apps/api/src/handlers/badges.ts`](../../apps/api/src/handlers/badges.ts)
 
-`POST /v1/badges/:kind/context` returns the RP-signed context. `POST /v1/badges/:kind` takes `{ uid, payload }`, verifies, and stores. Both are rate-limited, both are `no-store`, and both answer **`501 badges_not_configured`** while the verifier is unconfigured. An unconfigured deployment then looks like the feature does not exist, not like it is broken.
+Both badge routes are rate-limited and `no-store`, and both answer **`501 badges_not_configured`** while the verifier is unconfigured. An unconfigured deployment then looks like the feature does not exist, not like it is broken.
 
 The route refuses a badge for a Right that would not be admitted. It resolves the verdict first and answers `404` unless the verdict is `ADMIT`. A badge on a revoked Right would be a record nobody can use.
 
@@ -114,7 +102,7 @@ Both wallet passes carry the badge as a snapshot taken when the pass is built. A
 
 **Per card, off by default.** A member sees the action only on a card whose issuer turned World ID on under the card's Integrations in the dashboard (`PUT /issuers/me/cards/:cardId/integrations { badges: ['human'] }`). The submit route refuses a Right under a card that has not turned it on, before the proof is spent. See [Card integrations](../specs/pass-types-and-flows.md#card-integrations).
 
-**Per deployment.** Four values, all or nothing: `WORLD_APP_ID`, `WORLD_RP_ID`, `WORLD_ACTION`, `WORLD_RP_SIGNING_KEY`. While any one is unset, `/badges/:kind` answers `501` and no verdict carries a badge. All four are Wrangler secrets rather than split between secrets and `vars`. That leaves one place to look, and a name defined in both silently resolves to the secret. See [the runbook](../runbook.md#3-secrets).
+**Per deployment.** The four `WORLD_*` values are all or nothing. While any one is unset, `/badges/:kind` answers `501` and no verdict carries a badge. All four are Wrangler secrets rather than split between secrets and `vars`. That leaves one place to look, and a name defined in both silently resolves to the secret. See [the runbook](../runbook.md#3-secrets).
 
 ## Measured behaviour worth knowing
 

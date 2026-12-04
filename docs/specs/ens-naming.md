@@ -6,29 +6,18 @@ fuda names two things with ENS: the **issuer** that attests rights and the **mem
 
 ## Shipped implementation boundary
 
-The repository ships the naming implementation:
+The naming implementation is in `packages/ens-contracts` (the hybrid `FudaResolver`, the voucher-gated `FudaSubnameRegistrar`, the claim and renew typed-data builders, the pinned ENSv2 deployment manifest with its preflight, and the deployment and verification tooling) and in `apps/api/src/ens/` (the D1 `ens_names` mirror, lookup, the signed gateway and the claim flow). The shared Handle and member-number rules are in `@fuda/sdk`.
 
-- canonical Issuer Handle and member-number validation, construction, and parsing;
-- the D1 `ens_names` operational mirror;
-- active and expiry-aware stable lookup;
-- the public signed EIP-3668 gateway at `POST /ens/gateway`;
-- the hybrid ENSIP-10 `FudaResolver` and voucher-gated `FudaSubnameRegistrar` contracts;
-- claim and renew EIP-712 typed-data builders and inclusive-to-exclusive expiry conversion;
-- a pinned ENSv2 deployment manifest, runtime code hashes, and strict read-only preflight; and
-- parent commit-reveal tooling, resumable topology deployment, and standalone read-only topology verification.
+`fuda.eth` is registered and the topology is deployed and verified on Ethereum Sepolia. The resolver and registrar addresses are `ENS_RESOLVER_ADDRESSES` and `ENS_REGISTRAR_ADDRESS` in `apps/api/targets.jsonc`. The rest of the deployed state is not in code:
 
-`fuda.eth` is registered and the topology is deployed and verified on Ethereum Sepolia:
-
-| Contract                       | Address                                      |
+| Contract or role               | Address                                      |
 | ------------------------------ | -------------------------------------------- |
 | User Registry                  | `0xBf987666C8e4e78d3226aA86A9A7FE141F63C99D` |
-| `FudaResolver`                 | `0x133e6eeb3eAf0F804FbB9c1536AcA090B36A93AB` |
-| `FudaSubnameRegistrar`         | `0x58AF04ff5e6DAB45ECD17bD38fC4f4BBa45778B9` |
 | parent owner and registry root | `0x5A89D95Ad9f964C75F4Adc2122ADb70Cc6607Cd4` |
 | voucher signer                 | `0x5c5DE7F78d90701066f5C52e8100B5e2c73845F9` |
 | gateway signer                 | `0xf0D345D00fA513D92ACCbc10Db721792577FcF9f` |
 
-Voucher issuance, the naming mirror and revoke lifecycle integration are implemented (see below). Live `.eth` verification through a third-party client and the `fuda.sh` DNS change remain external blockers. No Gate or Entry path calls ENS or the gateway.
+Live `.eth` verification through a third-party client and the `fuda.sh` DNS change remain external blockers. No Gate or Entry path calls ENS or the gateway.
 
 ## Claiming a name, and what writes the mirror
 
@@ -36,17 +25,15 @@ Claiming is optional. A venue registers, creates cards, issues passes and serves
 
 A name is held by a wallet, so only a venue owned by an address can claim one. On a venue a passkey account owns, both claim routes answer `409 wallet_required` before any chain read, the dashboard says a wallet is needed, and the never-claimed name resolves to nothing, because there is no wallet to answer with. Such a venue cannot gain a wallet later. An operator who wants a name signs in with a wallet and makes the venue there.
 
-The dashboard venue identity on `/profile` shows the ENS name alongside the venue name and public URL. A confirmed claim displays a verification mark. An unclaimed name offers a Claim button in the same area, with progress and retry feedback. The mark indicates a confirmed ENS claim, not independent verification of the business. The claimed ENS name links to the issuer owner address on Sepolia Etherscan in a new tab, even when the claim transaction hash is unavailable.
+The dashboard shows the ENS name beside the venue name and public URL on `/profile`. A confirmed claim shows a verification mark, which indicates a confirmed ENS claim and not independent verification of the business. An unclaimed name offers a Claim button with progress and retry feedback.
 
-An operator claims their venue's name from the dashboard in one press. fuda signs the voucher. The operator's own wallet submits it on Ethereum Sepolia in a sponsored transaction, so a venue owner needs neither that chain's native token nor a second wallet:
+An operator claims their venue's name from the dashboard in one press. fuda signs the voucher. The operator's own wallet submits it on Ethereum Sepolia in a sponsored transaction, so a venue owner needs neither that chain's native token nor a second wallet. The flow has three steps (routes under `apps/api/routes/v1/issuers/me/ens/` and `apps/api/routes/v1/ens/`):
 
-| Step | Route | What it does |
-| --- | --- | --- |
-| 1 | `POST /issuers/me/ens/claim-voucher` | reads the registrar nonce, signs a `ClaimVoucher` for the operator's address, and records the name as `voucher_issued` |
-| 2 | — | the operator's wallet switches to Ethereum Sepolia and calls `claim`, sponsored through `POST /v1/ens/paymaster` |
-| 3 | `POST /issuers/me/ens/claimed` | verifies the receipt carries the registrar's own `IssuerClaimed` for that exact label and issuer, then records `claimed` |
+1. `claim-voucher` reads the registrar nonce, signs a `ClaimVoucher` for the operator's address, and records the name as `voucher_issued`.
+2. The operator's wallet switches to Ethereum Sepolia and calls `claim`, sponsored through `POST /v1/ens/paymaster`.
+3. `claimed` verifies that the receipt carries the registrar's own `IssuerClaimed` for that exact label and issuer, then records `claimed`.
 
-A voucher that is signed and never used costs nothing. The nonce is unspent, so the next press signs a fresh voucher at the same nonce. Step 3 records a claim only when the chain agrees. Any other result leaves the name pending, which is recoverable, instead of recording a claim that did not happen. Issuer claim writes must be persisted before the API reports success; persistence failure returns `503 ens_persistence_failed`. A late voucher write cannot replace a live confirmed claim with a pending one, and a replayed confirmation with an earlier expiry cannot replace a later registration's hash and expiry. At the exclusive registry expiry, the dashboard reports the name as unclaimed and a fresh voucher may move it to `voucher_issued`. The mirror retains the previous claim transaction and expiry until confirmation, so a pending re-registration never restores the never-claimed gateway fallback. Once the wallet accepts a claim, the dashboard retains its bundle ID in browser storage for the API and issuer, replacing it with the transaction hash when available. A polling timeout shows a pending claim with a recheck action. The next profile visit resumes polling and confirmation without submitting another transaction. A confirmed server state or a different current ENS name supersedes the stored receipt. A reverted receipt returns `409 claim_failed`, and the dashboard clears it and allows a fresh claim attempt. Every one of these routes answers `503` until `ENS_PARENT_NAME` and all five claim bindings are configured.
+A voucher that is signed and never used costs nothing. The nonce is unspent, so the next press signs a fresh voucher at the same nonce. Step 3 records a claim only when the chain agrees. Any other result leaves the name pending, which is recoverable, instead of recording a claim that did not happen. Issuer claim writes must be persisted before the API reports success; persistence failure returns `503 ens_persistence_failed`. A late voucher write cannot replace a live confirmed claim with a pending one, and a replayed confirmation with an earlier expiry cannot replace a later registration's hash and expiry. At the exclusive registry expiry, the dashboard reports the name as unclaimed and a fresh voucher may move it to `voucher_issued`. The mirror retains the previous claim transaction and expiry until confirmation, so a pending re-registration never restores the never-claimed gateway fallback. Once the wallet accepts a claim, the dashboard retains its bundle ID in browser storage for the API and issuer, replacing it with the transaction hash when available. A polling timeout shows a pending claim with a recheck action. The next profile visit resumes polling and confirmation without submitting another transaction. A confirmed server state or a different current ENS name supersedes the stored receipt. A receipt that does not yet prove the expected claim returns `409 claim_unconfirmed`, and the confirmation can be retried with the same transaction hash. A voucher request for a name already claimed returns `409 already_claimed`. A reverted receipt returns `409 claim_failed`, and the dashboard clears it and allows a fresh claim attempt. Every one of these routes answers `503` until `ENS_PARENT_NAME` and all five claim bindings are configured.
 
 `POST /v1/ens/paymaster` is fuda's own ERC-7677 endpoint. It exists because no paymaster vendor can restrict sponsorship by destination contract. Vendor allowlists are by sender, and a venue's account does not exist until it claims. It decodes the user operation's call data and pays only for `claim` and `renew` on the configured registrar. It refuses anything else before it contacts the vendor, because an operation that reverts still spends the sponsor's money. The vendor key stays a Worker secret, and the api injects the gas policy id server-side.
 
@@ -62,13 +49,7 @@ Only a generated member number becomes a label. The admin path accepts free text
 
 ## Deployment namespace
 
-All ENS operations target the dedicated ETHOnline 2026 ENSv2 deployment on Ethereum Sepolia (`chainId = 11155111`). It is one indivisible address family. The package pins all 40 nonzero, unique deployment addresses and must not mix them with normal Sepolia ENS addresses. In particular, every client must override viem's normal Sepolia Universal Resolver with the dedicated proxy:
-
-```text
-0xd26f2040d083af1cd2962ba303f4bea0c4faf142
-```
-
-The manifest also pins nonzero runtime code hashes for every protocol contract the tooling calls: `DNSAliasResolver`, `ETHRegistrar`, `ETHRegistry`, `MockUSDC`, `RootRegistry`, `UpgradableUniversalResolverProxy`, `UserRegistryImpl`, and `VerifiableFactory`. Preflight fails on a wrong chain or Universal Resolver, absent or changed runtime code, a mixed address family, unsupported or malformed ABI reads, an unavailable parent without its expected owner, or a resumed fuda contract whose owner or implementation differs.
+All ENS operations target the dedicated ETHOnline 2026 ENSv2 deployment on Ethereum Sepolia (`chainId = 11155111`). It is one indivisible address family. The package pins all of its addresses and the runtime code hashes of every protocol contract the tooling calls (`packages/ens-contracts/src/deployment.ts`), and must not mix them with normal Sepolia ENS addresses. Every client must override viem's normal Sepolia Universal Resolver with the dedicated proxy. Preflight fails on a wrong chain or Universal Resolver, absent or changed runtime code, a mixed address family, an unavailable parent without its expected owner, or a resumed fuda contract whose owner or implementation differs.
 
 The address family comes from the [ENS docs deployment table pinned at docs commit `825aca8a882b56557607fde7dc477bc9ca68e06d`](https://github.com/ensdomains/docs/blob/825aca8a882b56557607fde7dc477bc9ca68e06d/scripts/ensv2-deployments.ts#L84-L264). There is no published matching `ensdomains/contracts-v2` source ref. fuda therefore trusts the pinned addresses and observed runtime hashes, uses only its minimal ABI, simulates every write, validates receipt events, and verifies the resulting topology.
 
@@ -90,46 +71,25 @@ fuda.sh  ──alias──►  fuda.eth         planned DNS alias; the zone is n
 
 Every self-serve right receives its own member number at issuance. Admin-issued rights retain the supplied member id or holder address.
 
-| Property | Rule |
-| --- | --- |
-| Alphabet | 28 characters `23456789acdefghjkmnpqrtuvwxy`, with no `0 1 i l o`, and no `b s z` (read as `8 5 2` upper-cased) |
-| Length | 13 characters: 12 random (~58 bits, no sequential counter) + 1 check character |
-| Check character | Luhn mod 28 over the 12 random characters (weights 2,1,2,… from the right, digit-sum carry, complement to 0 mod 28). It detects every single-character error and almost all adjacent transpositions |
-| Canonical form | lowercase, no separators: `qj2yxphepdrka`, stored as-is. This exact string is the ENS label |
-| Display | display-only formatting on the pass and dashboard: upper-cased in `4-4-5` groups, `QJ2Y-XPHE-PDRKA` (the last character of the last group is the check). Any typed-in number is lower-cased and stripped of hyphens before lookup |
-| Transport | passed by scan (QR, pass or link); the check character lets any receiver reject a corrupted or mistyped number before a lookup |
-| Uniqueness | unique per issuer; regenerated on collision |
-| Scope | one number per **right** |
+The generator and validator are `generateMemberNumber` and `isMemberNumber` in `@fuda/sdk` (`packages/sdk/src/member-number.ts`), and `formatMemberNumber` renders the display form. The number is 13 lowercase characters, 12 random (about 58 bits) plus a Luhn check character. The alphabet leaves out `0 1 i l o` and `b s z`, which read as `8 5 2` upper-cased. The canonical form has no separators, is stored as-is, and is the exact ENS label. Display formatting (upper-case, `4-4-5` groups) is applied only by the pass and dashboard renderers, and a typed-in number is lower-cased and stripped of hyphens before lookup. The check character lets any receiver reject a corrupted or mistyped number before a lookup. There is one number per **right**, unique per issuer, regenerated on collision.
 
-Hyphens never enter storage, the API, or ENS. Only the pass and dashboard renderers add them.
+Hyphens never enter storage, the API, or ENS.
 
 Why random, not sequential: a counter would make member names enumerable, reveal issue order and issuer size, and correlate with the order of fuda's issuance onchain. Randomness costs nothing and removes all three.
 
-**Member number and the admin `memberId`.** The member number above is the identifier the self-serve issuance path generates for a right. The admin path (`POST /issue` from the dashboard) accepts `memberId` as free text, meaning any non-empty string the operator chooses, and stores it as-is in `members.member_id`. That path neither validates it against the member-number format nor converts it to that format. The two coexist. An admin-issued right has whatever id the operator typed, and a self-serve right has a generated member number. `POST /issuers/:handle/:slug/issue` is the route that generates them. The generator and validator are `generateMemberNumber` and `isMemberNumber` in `@fuda/sdk`, and `formatMemberNumber` renders the `4-4-5` display form on passes. The number is stored in `members.member_id`. Uniqueness is scoped to the **issuer**, because the number is a label under the issuer. A partial unique index on `(issuer_id, member_id)` enforces it, with `members.issuer_id` denormalized from the card because SQLite cannot constrain across the join. Two cards of one venue therefore never mint the same number, and a member who claims both holds two unrelated numbers.
+**Member number and the admin `memberId`.** The member number is the identifier the self-serve issuance path (`POST /issuers/:handle/:slug/issue`) generates for a right. The admin path (`POST /issue` from the dashboard) accepts `memberId` as free text, meaning any non-empty string the operator chooses, and stores it as-is in `members.member_id`. That path neither validates it against the member-number format nor converts it to that format. The two coexist. Uniqueness is scoped to the **issuer**, because the number is a label under the issuer. A partial unique index on `(issuer_id, member_id)` enforces it, with `members.issuer_id` denormalized from the card because SQLite cannot constrain across the join. Two cards of one venue therefore never mint the same number, and a member who claims both holds two unrelated numbers.
 
 A card's slug (`fuda.sh/@<handle>/<slug>`) is a product path and never an ENS label. The hierarchy stays `<member-no>.<issuer>.fuda.eth` with no card level.
 
 ## Hybrid resolution
 
-Member address answers keep their existing destination semantics:
-
-| Right               | Member `addr()` result                              |
-| ------------------- | --------------------------------------------------- |
-| `standard` (Bearer) | the right's stable fuda-owned smart-account address |
-| `standard` (Signed) | the same stable Holder address                      |
-
-The member label itself is random and reveals nothing about the person.
+A member's `addr()` is the right's stable fuda-owned smart-account address, for a Bearer and a Signed right alike. The member label itself is random and reveals nothing about the person.
 
 `FudaResolver` first parses and hashes the complete DNS-wire name, validates a supported ETH address record's node against that namehash, and locates an exact or nearest-ancestor claimed issuer marker. When a marker exists, it reads the issuer's current owner from the User Registry before deciding whether the query may go offchain.
 
 For legacy `addr(bytes32)`, an empty local answer encodes `address(0)`. For multicoin `addr(bytes32,uint256)` with coin type 60, it encodes `bytes("")`. Selectors eligible for offchain handling emit `OffchainLookup`. The gateway still decides which record types it supports. The current gateway answers the two ETH address forms.
 
-| Issuer state | Exact issuer ETH `addr` | Other exact issuer records | Member ETH `addr` | Other member records |
-| --- | --- | --- | --- | --- |
-| Never claimed | signed gateway answer | gateway | signed gateway answer | gateway |
-| Claimed and active | current User Registry owner, onchain | gateway after the onchain owner read | gateway after the onchain parent-owner read | gateway after the onchain parent-owner read |
-| Claimed then expired or unregistered | selector-specific zero/empty local result | local `InactiveIssuer` revert | selector-specific zero/empty local result | local `InactiveIssuer` revert |
-| Validly re-registered | new current User Registry owner, onchain | gateway after the onchain owner read | gateway after the onchain parent-owner read | gateway after the onchain parent-owner read |
+By issuer state: a never-claimed issuer and its members answer through the signed gateway. A claimed, active issuer answers its exact ETH address onchain from the User Registry owner, and everything else through the gateway after an onchain owner read. A claimed issuer that has expired or been unregistered answers a selector-specific zero or empty result for its ETH address, and reverts with `InactiveIssuer` locally for every other record, for its members too. A valid re-registration returns the issuer to the active row. The routing is in `packages/ens-contracts/contracts/FudaResolver.sol`.
 
 The active boundary is exclusive: the User Registry masks the owner when `block.timestamp >= expiry`. A registry read failure propagates and never falls back to D1. Malformed DNS names and mismatches between an address record and its namehash fail before a registry read or gateway request.
 
@@ -174,54 +134,19 @@ sequenceDiagram
     Resolver-->>Client: Verified result
 ```
 
-`POST /ens/gateway` accepts `{"sender":"0x…","data":"0x…"}`. `sender` must match a configured resolver address, case-insensitively, and `data` must encode the complete ENSIP-10 `resolve(bytes,bytes)` call. Unsupported senders or names answer 404, malformed requests answer 400, incomplete configuration answers 503, and unexpected failures answer 500. Success is `{"data":"0x…"}`. Every error is `{"message":"…"}`. All responses use `Cache-Control: no-store`.
+`POST /ens/gateway` takes the `sender` resolver and the complete ENSIP-10 `resolve(bytes,bytes)` call. `sender` must match a configured resolver address, case-insensitively. Responses use `Cache-Control: no-store`, and errors are in `apps/api/src/handlers/ens-gateway.ts`.
 
-The endpoint is public and does not use `ADMIN_TOKEN`. It uses one fixed hourly D1 counter that admits 120 requests per client IP and requires `CF-Connecting-IP`. The resolver allowlist prevents the service from signing responses for arbitrary verifier contracts.
+The endpoint is public and does not use `ADMIN_TOKEN`. It is rate-limited per client IP, which requires `CF-Connecting-IP`. The resolver allowlist prevents the service from signing responses for arbitrary verifier contracts. It resolves nothing until `ENS_PARENT_NAME`, `ENS_RESOLVER_ADDRESSES` and `ENS_GATEWAY_SIGNER_KEY` are all configured.
 
-The signed response is ABI-encoded as `(bytes result, uint64 expires, bytes signature)`. Its raw ECDSA digest is:
+The response carries a result, an expiry and a signature over the resolver address, the expiry, the full request and the result (`apps/api/src/ens/gateway.ts`). The expiry is the earlier of five minutes after the request and the name's own expiry. The callback binds the signature to the resolver, request, result, and expiry. It rejects expired, malformed, invalid-recovery-id, high-s, and wrong-signer responses. It then re-executes the exact signed request against the resolver. It returns the signed result only if the request still produces the current exact `OffchainLookup` envelope. Local routing, an inactive issuer, registry failure, malformed input, or any other outcome fails closed with a callback-state error. Onchain issuer answers never enter this callback and require no gateway signature.
 
-```text
-keccak256(
-  0x1900
-  || resolverAddress
-  || uint64(expires)
-  || keccak256(fullResolveRequest)
-  || keccak256(result)
-)
-```
-
-`expires` is the earlier of five minutes after the request and the name's own expiry. The callback binds the signature to the resolver, request, result, and expiry. It rejects expired, malformed, invalid-recovery-id, high-s, and wrong-signer responses. It then re-executes the exact signed request against the resolver. It returns the signed result only if the request still produces the current exact `OffchainLookup` envelope. Local routing, an inactive issuer, registry failure, malformed input, or any other outcome fails closed with a callback-state error. Onchain issuer answers never enter this callback and require no gateway signature.
-
-The endpoint requires all three bindings before it resolves anything:
-
-| Binding                  | Kind          | Meaning                                                  |
-| ------------------------ | ------------- | -------------------------------------------------------- |
-| `ENS_PARENT_NAME`        | plain binding | canonical two-label parent, `fuda.eth`                   |
-| `ENS_RESOLVER_ADDRESSES` | plain binding | comma-separated allowlist of deployed resolver addresses |
-| `ENS_GATEWAY_SIGNER_KEY` | Worker secret | 32-byte ECDSA private key for response signatures        |
+The gateway signer, voucher signer, parent owner, and EAS issuer key are separate roles and must not reuse keys.
 
 The gateway signer, voucher signer, parent owner, and EAS issuer key are separate roles and must not reuse keys.
 
 ## Issuer claim and renewal
 
-`FudaSubnameRegistrar` is the sole issuer-name claim and renewal module. `ClaimVoucher` and `RenewVoucher` are separate EIP-712 primary types, so one action's signature cannot authorize the other, but they use the same fields:
-
-```text
-bytes32 labelHash
-address issuer
-uint64 expiry
-uint256 nonce
-uint64 deadline
-```
-
-The domain is exact:
-
-```text
-name              = FudaSubnameRegistrar
-version           = 1
-chainId           = 11155111
-verifyingContract = deployed registrar address
-```
+`FudaSubnameRegistrar` is the sole issuer-name claim and renewal module. `ClaimVoucher` and `RenewVoucher` are separate EIP-712 primary types, so one action's signature cannot authorize the other. They carry the same fields and domain, which are in `packages/ens-contracts/src/vouchers.ts`.
 
 For both actions, the sender is unconstrained. The voucher signature is the whole authorization. A venue owner holds no gas on Ethereum Sepolia, so the owner's own wallet submits the claim in a sponsored transaction, or fuda relays it. Whoever sends it, the name goes to the signed `issuer` and the nonce it spends is that issuer's, so front-running a voucher gains nothing. The registrar requires the signed label hash to match the canonical label, the per-issuer nonce to equal the next stored nonce, `block.timestamp <= deadline`, `block.timestamp < expiry`, and a canonical 65-byte low-s ECDSA signature from the current voucher signer. It consumes the nonce before external registry calls. A reverted transaction rolls back the nonce and all registry and marker effects.
 

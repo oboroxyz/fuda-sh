@@ -1,10 +1,10 @@
 import { asHex } from '@fuda/sdk'
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 import type { Hex } from 'viem'
 
 import { ChainError, NoSignerError, ZERO_UID } from '../chain/client.ts'
 import type { ChainClient } from '../chain/client.ts'
-import { bindChunks } from '../db/bind-chunks.ts'
+import { bindChunks, inBound } from '../db/bind-chunks.ts'
 import type { Db } from '../db/client.ts'
 import { members, offchainAttestations, offchainRoots } from '../db/schema.ts'
 import { merkleRoot } from '../eas/merkle.ts'
@@ -112,7 +112,7 @@ const createRoot = async (db: Db, now: number): Promise<Hex | null> => {
     db
       .update(offchainAttestations)
       .set({ root })
-      .where(and(inArray(offchainAttestations.uid, part), isNull(offchainAttestations.root))),
+      .where(and(inBound(offchainAttestations.uid, part), isNull(offchainAttestations.root))),
   )
   if (firstChunk === undefined) {
     return null

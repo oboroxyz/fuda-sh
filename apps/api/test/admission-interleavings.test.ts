@@ -1,7 +1,7 @@
 import type { Hex, VerifyResponse } from '@fuda/sdk'
 import { USAGE_MODEL } from '@fuda/sdk'
 // Bounded exhaustive check of two promises under every interleaving of a few
-// concurrent requests (.agents/skills/verify-admission/SKILL.md):
+// concurrent requests:
 //   - a SINGLE_USE pass is admitted at most once, across gate scans, reception
 //     scans and reception retries;
 //   - stamps on a Tokyo day never exceed that day's daily limit, across
@@ -10,7 +10,9 @@ import { USAGE_MODEL } from '@fuda/sdk'
 // matter (handlers/verify.ts, handlers/reception.ts). A D1 batch or a single
 // statement is one step, as D1 commits it atomically. Every merge of the
 // requests' step sequences runs against the real store functions on a reset
-// D1, and the properties are checked after each.
+// D1, and the properties are checked after each. A failing ordering is a real
+// bug unless the handlers cannot run their steps in that order; then fix the
+// step builders, never the promise.
 import { env } from 'cloudflare:test'
 import { and, eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -401,7 +403,7 @@ describe('admission and stamp promises under every interleaving', { timeout: 30_
       dailyCapCheck,
     )
     expect(result.schedules).toBe(180)
-    // Finding 1 in .agents/skills/verify-admission/SKILL.md: a scan that read the
+    // Open finding, whose fix is a product decision: a scan that read the
     // clock before midnight but records after the limit was raised is booked to
     // the old day under the new limit. Every violation must be that pattern; any
     // other is a new bug. When the finding is fixed, the count below drops to 0:

@@ -81,6 +81,48 @@ export default defineConfig({
           'typescript/no-deprecated': 'off',
         },
       },
+      // D1 binds at most 100 values per statement, so every IN list goes through
+      // the measured-list helpers instead of drizzle's unchecked `inArray`:
+      {
+        files: ['apps/api/src/**'],
+        rules: {
+          'eslint/no-restricted-imports': [
+            'error',
+            {
+              paths: [
+                {
+                  name: 'drizzle-orm',
+                  importNames: ['inArray', 'notInArray'],
+                  message:
+                    'D1 rejects a statement binding more than 100 values. Use inBound with bindChunks (variable-length lists) or withinBound (lists a schema caps) from src/db/bind-chunks.ts.',
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ['apps/api/src/db/bind-chunks.ts'],
+        rules: { 'eslint/no-restricted-imports': 'off' },
+      },
+      // The api renders the Wallet button with Hono's html helper, so it must not
+      // pull in the frontends' renderer:
+      {
+        files: ['packages/ui/src/wallet-button.ts', 'packages/ui/src/wallet-assets.ts'],
+        rules: {
+          'eslint/no-restricted-imports': [
+            'error',
+            {
+              patterns: [
+                {
+                  group: ['preact', 'preact/*', '@preact/*', '*.tsx'],
+                  message: 'The api imports this helper; keep it free of the Preact frontend renderer.',
+                },
+              ],
+            },
+          ],
+        },
+      },
       // Cloudflare Worker entry code runs in the workerd global scope:
       {
         files: ['**/src/worker/**'],

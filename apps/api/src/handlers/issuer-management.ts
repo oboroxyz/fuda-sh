@@ -1,10 +1,11 @@
 import { asHex, CardIntegrationsBody, CardUpdateBody, ISSUER_PASS_STATUSES } from '@fuda/sdk'
 import type { CardApplicantsResponse } from '@fuda/sdk'
-import { and, asc, eq, gt, inArray, or } from 'drizzle-orm'
+import { and, asc, eq, gt, or } from 'drizzle-orm'
 import * as v from 'valibot'
 import { defineHandler } from 'void'
 
 import { badgesByUid, withBadges } from '../badges/advisory.ts'
+import { inBound } from '../db/bind-chunks.ts'
 import { cardApplicants, cards, cardStampSettings } from '../db/schema.ts'
 import { readCardIntegrations, writeCardIntegrations } from '../integrations/store.ts'
 import { ownedCard } from '../issuers/owned-card.ts'
@@ -87,7 +88,7 @@ export const putV1IssuersMeCardsCardId = defineHandler(operatorAuth(), async (c)
             .where(
               and(
                 eq(cardStampSettings.cardId, c.req.param().cardId),
-                inArray(
+                inBound(
                   cardStampSettings.cardId,
                   c.get('db').select({ id: cards.id }).from(cards).where(eq(cards.issuerId, issuerId)),
                 ),

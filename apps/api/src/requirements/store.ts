@@ -1,9 +1,9 @@
 import { CardRequirement } from '@fuda/sdk'
 import type { Requirement } from '@fuda/sdk'
-import { asc, inArray } from 'drizzle-orm'
+import { asc } from 'drizzle-orm'
 import * as v from 'valibot'
 
-import { bindChunks } from '../db/bind-chunks.ts'
+import { bindChunks, inBound } from '../db/bind-chunks.ts'
 import type { Db } from '../db/client.ts'
 import { cardRequirements } from '../db/schema.ts'
 import type { cards } from '../db/schema.ts'
@@ -11,7 +11,7 @@ import type { cards } from '../db/schema.ts'
 const StoredRequirement = v.pipe(v.string(), v.parseJson(), CardRequirement)
 
 // One row per requirement, in the order the Card body listed them. At most one per Card, so
-// the whole list binds under D1's cap on bound parameters (AGENTS.md: D1 writes).
+// the whole list binds under D1's cap on bound parameters.
 export const requirementRows = (
   cardId: string,
   requirements: readonly Requirement[],
@@ -41,7 +41,7 @@ export const requirementsByCard = async (
         await db
           .select()
           .from(cardRequirements)
-          .where(inArray(cardRequirements.cardId, batch))
+          .where(inBound(cardRequirements.cardId, batch))
           .orderBy(asc(cardRequirements.cardId), asc(cardRequirements.position)),
     ),
   )

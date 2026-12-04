@@ -1,8 +1,8 @@
 import type { BadgeKind, BadgeView, Hex } from '@fuda/sdk'
 import { BADGE_KINDS } from '@fuda/sdk'
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 
-import { bindChunks } from '../db/bind-chunks.ts'
+import { bindChunks, inBound } from '../db/bind-chunks.ts'
 import type { Db } from '../db/client.ts'
 import { badges } from '../db/schema.ts'
 
@@ -78,7 +78,7 @@ export const readBadges = async (db: Db, uid: Hex): Promise<BadgeView[]> => {
 // empty list, which is what lets a caller leave the field off the row entirely.
 export const readBadgesByUid = async (db: Db, uids: readonly Hex[]): Promise<Map<string, BadgeView[]>> => {
   const batches = await Promise.all(
-    bindChunks(uids).map(async (batch) => await db.select().from(badges).where(inArray(badges.uid, batch))),
+    bindChunks(uids).map(async (batch) => await db.select().from(badges).where(inBound(badges.uid, batch))),
   )
   const byUid = new Map<string, BadgeView[]>()
   for (const row of batches.flat()) {

@@ -1,7 +1,7 @@
 // Gate scan (scan-admit, scan-already-used, scan-no-venue): a single-use Bearer
 // Right is admitted once from the paste box, then reads as already used, and
-// D1 holds one consumed slot and both log rows. Recipe and gotchas:
-// .agents/skills/verify-fuda/features/gate-scan.md
+// D1 holds one consumed slot and both log rows. Run it with
+// `pnpm verify up gate && pnpm verify drive packages/e2e/journeys/gate-bearer-once.ts`.
 import * as v from 'valibot'
 
 import type { Journey } from '../scripts/verify.ts'

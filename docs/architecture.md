@@ -24,13 +24,13 @@ flowchart LR
 
 | Component | Path | Responsibility |
 | --- | --- | --- |
-| API | `apps/api` | Coordinates issuance, revocation, gate operational state, and pass generation. Void discovers its server routes and runs shared request middleware ([API routing](#api-routing)) |
-| Operator dashboard | `apps/dash` | Gives authorized issuers routed Overview, Rights, and Issue views. It derives operational summaries from D1 member rows, issues and revokes through the API, and queries chain status separately through the rights subgraph. Its Void Worker renders the pages, holds the session in HttpOnly cookies and forwards the browser's api calls ([Frontend Workers](#frontend-workers)) |
+| API | `apps/api` | Coordinates issuance, revocation, gate operational state and pass generation ([API routing](#api-routing)) |
+| Operator dashboard | `apps/dash` | Issues and revokes through the API, derives operational summaries from D1 member rows, and queries chain status separately through the rights subgraph ([Frontend Workers](#frontend-workers)) |
 | Member app | `apps/app` | Holds member signing rails, answers Signed challenges, lists public member passes from holder addresses and device memory |
 | Gate | `apps/gate` | A directly mounted Preact SPA that reads presented rights and renders an ADMIT or REJECT verdict through its Worker |
-| EAS on Base | External; `apps/api` | Records Entitlements, issuer delegation, revocation, and Attendance evidence |
+| EAS on Base | External | Records Entitlements, issuer delegation, revocation, and Attendance evidence |
 | D1 (SQLite) | `apps/api/migrations` | Stores operational state such as challenges, SINGLE_USE consumption, entry logs, and member indexes |
-| Passes | `packages/pass` | Builds the Google Wallet save link and the Apple `.pkpass`. The api renders the browser-based pass. Passes present a right and are never its source of truth |
+| Passes | `packages/pass` | Builds the Google Wallet save link and the Apple `.pkpass`. Passes present a right and are never its source of truth |
 | Rights subgraph | `packages/subgraphs/rights` | Indexes EAS directly for right cards and dashboard on-chain-status queries |
 
 ## Browser query state
@@ -41,7 +41,7 @@ Gate mounts from `index.html` without a pages router. Gate installs its hardware
 
 Dash keeps three lifetimes outside its components. The card draft is module state behind a subscription hook (`useSyncExternalStore`), so it survives a route change inside the browser, and a full navigation drops it. A server render never reads or writes it. On every refresh, the layout compares the cookie session it first rendered with against the shared session. If they differ, it renders nothing and reloads, so an old form cannot write under the new session. Ceremonies, requests and timers that outlive a render keep their generation and in-flight guard in refs and are dropped on unmount.
 
-The member app's public pass list uses `@fuda/libs/query` over TanStack Query Core. Each query hook keeps one observer across renders and reads optimistic results for the current key through an external-store subscription. A local scope mounts one independent client and clears and unmounts it on disposal. Member-route navigation shares a browser-document client. Sign-out leaves that document and drops the cache. Server renders never use a shared client. Reads become stale after 30 seconds and refresh on focus or reconnect. The public pass list also refreshes every 30 seconds while visible. Transient read failures retry once, HTTP 4xx failures do not, and writes have no automatic retry.
+The member app's public pass list uses `@fuda/libs/query` over TanStack Query Core. Each query hook keeps one observer across renders and reads optimistic results for the current key through an external-store subscription. A local scope mounts one independent client and clears and unmounts it on disposal. Member-route navigation shares a browser-document client. Sign-out leaves that document and drops the cache. Server renders never use a shared client. Freshness, refetch and retry policy are in `packages/libs/src/query/client.ts`. Writes have no automatic retry.
 
 Public list keys identify API and graph deployments, holder addresses, and remembered public passes. Dashboard keys identify the API deployment and a session generation. Tokens remain in request closures, and session replacement clears protected cache entries. Restoring a saved token always requires a fresh server validation. Successful issuer mutations reconcile or invalidate cached reads, and cancel older reads so they cannot undo the update.
 
@@ -69,12 +69,7 @@ An outside system works with fuda in one of three roles. The role says who decid
 
 Every path ends in the same three functions of the api. `insertCard` creates a Card, `issueForCard` issues a pass under a Card, and `revokePass` revokes one. A path adds its own authentication and chooses which operations it offers. Card and pass rules, such as capacity, identity and requirements, live in those functions, so no path can skip them. The admin `POST /issue` is the one exception: it issues a Right outside any Card.
 
-| Operation                 | Dashboard | Claim page | Connected-app routes | MCP server |
-| ------------------------- | --------- | ---------- | -------------------- | ---------- |
-| Create a Card             | yes       | no         | yes                  | yes        |
-| Issue a pass under a Card | no        | yes        | no                   | yes        |
-| List passes               | yes       | no         | no                   | yes        |
-| Revoke a pass             | yes       | no         | no                   | yes        |
+Each path offers only some operations: the dashboard, the public claim page, the connected-app routes and the MCP server differ in which of creating a Card, issuing, listing and revoking they expose. Their handlers (`apps/api/src/handlers/`, `apps/api/src/mcp/tools.ts`) define which.
 
 `@fuda/sdk` is a workspace package of shared schemas, types and constants, with a generic fetch helper. It is not published and has no client for these routes.
 
@@ -104,24 +99,19 @@ In most rows the UX layer only carries presentation, delivery, or assistance, an
 
 fuda runs one deployment per chain, and they never share state. Each owns its own D1 database, its own R2 bucket, its own Worker secrets and its own EAS schema and delegation UIDs, because a schema UID is per chain and an attestation on one chain means nothing on another.
 
-|  | Chain | D1 | R2 | Hostnames | Branch |
-| --- | --- | --- | --- | --- | --- |
-| local | in-memory fake (`USE_FAKE_CHAIN`) | the local simulated database | simulated; `fuda-media-local` only for remote-binding runs | none | any |
-| develop | Base Sepolia | `fuda-beta` | `fuda-media-dev` | `*.fuda.sh` today, `*.dev.fuda.sh` after the mainnet cutover | `develop` |
-| production | Base mainnet | `fuda` | `fuda-media` | `*.fuda.sh` from the cutover | `main` |
+The `local` target uses an in-memory fake chain (`USE_FAKE_CHAIN`) with simulated D1 and R2 and no hostnames. The `develop` target is Base Sepolia on branch `develop`, and `production` is Base mainnet on branch `main`. Each target's database, bucket and hostnames are in `apps/api/targets.jsonc`.
 
-The Sepolia deployment is live on the apex hostnames today and keeps them until the cutover. The `production` target therefore carries no `routes`, so deploying it early cannot take a hostname from the running one. The local environment is named `local`, not `dev`, so it is never confused with the deployed develop one. Each environment is a target of the api in `apps/api/targets.jsonc`, deployed as its own Void project ([Void deployment](#void-deployment)). Nothing is migrated at the cutover, because carried-over rows would point at attestations the mainnet gate cannot read. Production begins with an empty database and bucket, and every member re-claims their card. Separate storage also means a wrong-target deploy cannot touch a production venue. D1 databases and R2 buckets cannot be renamed, so their names were chosen once.
+The Sepolia deployment is live on the apex hostnames (`*.fuda.sh`) today and keeps them until the cutover, when it moves to `*.dev.fuda.sh`. The `production` target therefore carries no `routes`, so deploying it early cannot take a hostname from the running one. The local environment is named `local`, not `dev`, so it is never confused with the deployed develop one. Each environment is deployed as its own Void project ([Void deployment](#void-deployment)). Nothing is migrated at the cutover, because carried-over rows would point at attestations the mainnet gate cannot read. Production begins with an empty database and bucket, and every member re-claims their card. Separate storage also means a wrong-target deploy cannot touch a production venue. D1 databases and R2 buckets cannot be renamed, so their names were chosen once.
 
 Each frontend's Worker uses `https://api.fuda.sh` unless its optional `API_BASE_URL` var overrides it. A deployment therefore belongs to exactly one environment, and a develop deployment must point at the develop api. The deploy order and the one-time chain setup per environment are in the [runbook](./runbook.md).
 
 ## Configuration
 
-The deployment's configured values, and what fails when one is missing, are tabulated once in the attestation model's [chain fixtures](./specs/attestation-model.md#chain-fixtures) and [configured values](./specs/attestation-model.md#configured-values). In outline:
+The deployment's configured values, and what fails when one is missing, are tabulated once in the attestation model's [chain fixtures](./specs/attestation-model.md#chain-fixtures) and [configured values](./specs/attestation-model.md#configured-values).
 
-- **`apps/api/targets.jsonc` `vars`**, one set per target, hold the chain addresses and the api's own base: `EAS_ADDRESS`, `EAS_SCHEMAS`, `ISSUER_ADDRESS`, `DELEGATION_UID`, `GRAPH_START_BLOCK` (the generated start block of the rights-subgraph manifest, which the API does not read), `IP_REGISTRIES` (optional comma-separated ERC-8432 registry allowlist, unset on deployed targets), `FACTORY_ADDRESS` (the smart-wallet factory the Bearer holder address is derived from), and `API_BASE_URL` (the absolute base of the `passUrls` in an `/issue` response, and the api entry in the Google Wallet `origins` claim).
-- **Worker secrets** are `SIGNER_PRIVATE_KEY`, `ADMIN_TOKEN`, `BASE_RPC_URL`, the four `GOOGLE_*` names and the five `APPLE_*` names. A wallet platform is all-or-nothing: a missing name answers `501`, never a broken pass.
+- **Per-target `vars`** in `apps/api/targets.jsonc` hold the chain addresses and the api's own base. `GRAPH_START_BLOCK` is the generated start block of the rights-subgraph manifest, and the API does not read it. Worker secrets are typed in `apps/api/src/env.ts` and listed in the [runbook](./runbook.md#3-secrets). A wallet platform's secrets are all-or-nothing: a missing name answers `501`, never a broken pass.
 - **`USE_FAKE_CHAIN`** is for local development only (`apps/api/targets/local/.env`). It swaps in an in-memory chain and is never set in a deployed environment.
-- **Frontend environment** covers each Worker's optional `API_BASE_URL` var, `VITE_GRAPH_RIGHTS_ENDPOINT` in the member app and dashboard, `VITE_ENS_PAYMASTER_URL` in the dashboard, and `VITE_APP_ORIGIN` and `VITE_RP_ID` in the member app. `void.config.ts` emits `API_BASE_URL` only when it is explicitly set in the shell. Otherwise, the Worker defaults to `https://api.fuda.sh`. Vite inlines the `VITE_*` values at build time, so changing one means redeploying that app.
+- **Frontend environment.** `void.config.ts` emits `API_BASE_URL` only when it is explicitly set in the shell. Otherwise, the Worker defaults to `https://api.fuda.sh`. Vite inlines the `VITE_*` values at build time, so changing one means redeploying that app ([runbook §6](./runbook.md#6-build-env-for-the-frontends)).
 
 ## Member app responsibility
 
@@ -140,7 +130,7 @@ Decided 2026-10-31. Every app builds and deploys with Void.
 - **Each API target is its own Void project** under `apps/api/targets/<name>/`, because Void has no named environments. `apps/api/targets.jsonc` holds every target's configuration, in JSONC because the rights subgraph reads it as an independent package.
 - **Migrations stay hand-written SQL**, shared into each target by symlink. Schema inference stays off, so Void generates no migrations.
 - **Secrets stay Worker secrets**, managed with `void secret`.
-- **Void and its adapter upgrade together**, under the three-day `minimumReleaseAge` with exact-version exemptions.
+- **Void and its adapter upgrade together**, within the repository's release-age policy (`pnpm-workspace.yaml`).
 - **The browser suite is the safety net.** It asserts on roles and visible text only, so a framework change does not touch it.
 
 ### Frontend Workers
@@ -157,7 +147,7 @@ Decided 2026-10-31. `dash` and `app` are Void pages apps. `gate` is a single-pag
 - **The API origin stays server-side**, as `API_BASE_URL`. Browser-visible values stay `VITE_*` build values.
 - **`/@<handle>` is rewritten in middleware**, because a file route cannot start with `@` and a static rewrite would catch Vite's `/@id/` URLs.
 
-Nothing calls the API from a browser except its own pages and the wallet's paymaster requests, so the API answers no CORS for fuda's hosts.
+Nothing in fuda's own frontends calls the API from a browser. Only the wallet's paymaster requests and a connected app's own page do ([CORS](./specs/connected-apps.md#cors)), so the API answers no CORS for fuda's hosts.
 
 ### API routing
 
@@ -176,12 +166,12 @@ Decided 2026-11-05. All three frontends use Preact through `void-preact`, with p
 
 The owner chose it to dogfood their own adapter. The choice is a preference, not a measured advantage. The adapter's README advises against production use, and the owner accepts that risk.
 
-- **Exact pins**: `void-preact@0.1.7`, `void@1.12.0`, `preact@11.2.0`, `preact-render-to-string@6.8.3`. Preact and the renderer run ahead of the adapter's `preact@11.1.1` and `preact-render-to-string@6.8.2` peers, so pnpm reports unmet peers. A Void upgrade waits for an adapter release that supports the new version.
+- **The pins are exact** (`apps/*/package.json`). Preact and the renderer run ahead of the adapter's `preact` and `preact-render-to-string` peers, so pnpm reports unmet peers. A Void upgrade waits for an adapter release that supports the new version.
 - **Preact reruns component bodies.** Refs hold component lifetimes, request generations and busy guards. Pages get stable callbacks, because a function prop in an effect dependency list reruns the effect whenever the parent passes a new function.
 - **Gate installs its reader listener with layout-effect timing**, and keeps the camera's late-stream cleanup and the duplicate-scan guard.
 - **`@fuda/ui/wallet-button` stays a Hono HTML helper**, because the API renders it on the server.
 
-Compared with the previous renderer, the member app's client JavaScript is 11,373 gzipped bytes smaller, and the dashboard and gate are within 12 bytes. A real authenticator, wallet sign-in, live ENS claim, camera and hardware reader remain owner checks, and Safari and Firefox are unverified.
+Compared with the previous renderer, the member app's client JavaScript is about 11 KB gzipped smaller, and the dashboard and gate are within 12 bytes. A real authenticator, wallet sign-in, live ENS claim, camera and hardware reader remain owner checks, and Safari and Firefox are unverified.
 
 ## Related documentation
 
