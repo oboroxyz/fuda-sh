@@ -21,7 +21,9 @@ const fitsCap = <T>(values: readonly T[], cap: number): values is BoundList<T> =
 // refuse, so a cap raised past the limit fails in tests, not in production.
 export const withinBound = <T>(values: readonly T[], cap: number): BoundList<T> => {
   if (!fitsCap(values, cap)) {
-    throw new RangeError(`a list of ${values.length} (cap ${cap}) exceeds D1's ${D1_MAX_BOUND_PARAMS} bound parameters`)
+    throw new RangeError(
+      `a list of ${values.length} (cap ${cap}) exceeds D1's ${D1_MAX_BOUND_PARAMS} bound parameters`,
+    )
   }
   return values
 }
@@ -41,4 +43,5 @@ export const bindChunks = <T>(values: readonly T[], size: number = D1_MAX_BOUND_
 
 // `inArray` over a measured list or a subquery. drizzle's own `inArray` is
 // banned in apps/api/src by lint, so every IN list passes through here.
-export const inBound = (column: Column, values: BoundList<unknown> | SQLWrapper): SQL => inArray(column, values)
+export const inBound = (column: Column, values: BoundList<unknown> | SQLWrapper): SQL =>
+  inArray(column, values)

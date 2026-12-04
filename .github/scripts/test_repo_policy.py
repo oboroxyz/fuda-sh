@@ -129,6 +129,7 @@ class FrontendStyleTests(unittest.TestCase):
         self.assertEqual(undefined, [], 'Classes packages/ui emits belong in packages/styles/*.css, not in an app.')
 
 
+@unittest.skipUnless((ROOT / 'docs').is_dir(), 'no docs/ tree to link to')
 class DocLinkTests(unittest.TestCase):
     """Prose that points at a path or anchor must keep pointing at something."""
 

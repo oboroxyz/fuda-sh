@@ -146,15 +146,7 @@ if (token === null) {
 
 ## What the app can do
 
-| Call | Scope | Result |
-| --- | --- | --- |
-| `GET /v1/connect/issuer` | any | the approved store, its public page and the token's scopes |
-| `GET /v1/connect/cards` | `cards:read` | the store's cards |
-| `POST /v1/connect/cards` | `cards:write` | a new card, published when the call returns |
-| `GET /v1/connect/cards/:cardId` | `cards:read` | one card and its public page |
-| `POST /v1/oauth/revoke` | — | ends the app's own token (`token`, `client_id`) |
-
-A card body is the dashboard's: `category` (`membership` or `ticket`), `slug` (lowercase letters, digits and `-`, unique within the store), `title`, and optionally `description`, `claimFrom`/`claimUntil`, `validityDays` or `validFrom`/`validUntil` (unix seconds), `lockScreen` and `venue` `{ lat, lng }`. A taken slug answers `409 slug_taken`, and a malformed one answers `400 bad_slug`.
+The app can read the approved store (`GET /v1/connect/issuer`), list and read its cards, create a card that is published when the call returns, and end its own token (`POST /v1/oauth/revoke`). The routes, scopes and card body are in [Connected apps](../specs/connected-apps.md). A taken slug answers `409 slug_taken`, and a malformed one answers `400 bad_slug`.
 
 ## When something is refused
 

@@ -16,16 +16,16 @@ An admin signs in to the dashboard, issues a Bearer Right for a member ID, sees 
 
 ## Driving it with fuda-verify
 
+`rights-issue`, `rights-list`, `rights-revoke` and `admin-sign-in` follow `packages/e2e/tests/dash/admin.e2e.ts`. Translate its `screen` calls to `page`.
+
 Preconditions:
 
 - `fuda-verify up dash` is ready and `doctor` reports `"ok": true`.
 - A unique member ID, such as `verify-member-<Date.now()>`.
 
-- **Sign in.** `page.goto('/')`. Heading `fuda. dashboard` is visible. `getByText('Sign in with an admin token instead').click()`, then `getByRole('button', { name: 'Continue' }).click()`. Heading `Overview` is visible.
-- **Issue.** `getByRole('link', { name: 'Issue' }).first().click()`, `getByLabel('Member ID').fill(memberId)`, then `getByRole('button', { name: 'Issue right' }).click()`. Text matching `/^Issued bearer/` and text matching `/^fuda:v1:0x[0-9a-f]{64}$/` are visible.
-- **List.** `getByRole('link', { name: 'Rights' }).first().click()`. The `row` filtered by `memberId` contains `Active`.
-- **Revoke.** In that row, `getByRole('button', { name: 'Revoke' }).click()`. In `getByRole('dialog', { name: 'Revoke this right?' })`, choose `Revoke right`. The row contains `Revoked`.
-- **Side effect.** Scan the issued payload on a gate stack, or read the right's state with `d1()`. The admission recipe is in `gate-scan.md`.
+What the tests do not show:
+
+- To prove the revoke reached the chain, scan the issued payload on a gate stack, or read the right's state with `d1()`. The admission recipe is in `gate-scan.md`.
 
 ## Gotchas
 

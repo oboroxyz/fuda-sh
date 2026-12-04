@@ -153,6 +153,18 @@ export const ERROR_CODES = [
   'not_app_owner',
   'app_limit',
   'requirement_unmet',
+  'invalid_target',
+  'bot_check_failed',
+  'bot_check_unavailable',
+  'card_sold_out',
+  'conflict',
+  'no_account',
+  'secret_proof_required',
+  'wallet_required',
+  'below_zero',
+  'not_full',
+  'revoked',
+  'stamps_disabled',
 ] as const
 export type ErrorCode = (typeof ERROR_CODES)[number]
 

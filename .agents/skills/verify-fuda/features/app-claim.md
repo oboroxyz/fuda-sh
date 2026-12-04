@@ -18,18 +18,18 @@ A member opens a shop's page in the member app and claims its free membership ca
 
 ## Driving it with fuda-verify
 
+Every sub-feature has a test in `packages/e2e/tests/app/venue.e2e.ts`. Follow its steps with `page` instead of `screen`.
+
 Preconditions:
 
 - `fuda-verify up app` is ready and `doctor` reports `"ok": true`.
 - `const venue = await seed.venue()` in the journey.
 - Use a phone viewport, `{ width: 390, height: 844 }`.
 
-- **Venue page.** `page.goto('/@' + venue.handle)`. `getByText(venue.name)` and `getByText(venue.cardTitle)` are visible.
-- **Claim.** `getByRole('button', { name: 'Get your free membership card' }).click()`. `getByRole('img', { name: 'Your membership card QR code for ' + venue.name })` is visible, along with a member number matching `/^[2-9A-Z]{4}-[2-9A-Z]{4}-[2-9A-Z]{5}$/`.
-- **Persists.** `page.reload()`. The QR image is still visible and the claim button is hidden.
-- **Claim with source.** `page.goto('/@' + venue.handle + '/' + venue.cardSlug + '?source=verify-flyer')`, then click the button matching `/^Get .*membership card$/`. `apiRequest('/issuers/me/passes', schema, { token: venue.operatorToken })` lists one pass with `source: 'verify-flyer'`.
-- **Store display.** `page.goto('/@' + venue.handle + '/home')`. `Scan to get your card`, a link matching `/Get it on this device/` and a `Print this display` button are visible.
-- **Unknown venue.** `page.goto('/@nobody-here')`. `No card here` is visible.
+What the tests do not show:
+
+- `claim-source` is proved through `apiRequest('/issuers/me/passes', schema, { token: venue.operatorToken })`, which lists the pass with its `source`.
+- The claim button on a claim link is matched by `/^Get .*membership card$/`, because its text is composed from the card's noun.
 
 ## Gotchas
 

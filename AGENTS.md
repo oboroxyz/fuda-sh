@@ -1,33 +1,31 @@
 # AGENTS.md
 
-Guidance for AI coding agents in this repository.
-
-@.agents/rules/workflow-policy.md
+Lints, types and tests hold this repository's mechanical rules, and their messages say how to comply. This file keeps only what they cannot check.
 
 ## Repository
 
-**fuda** is a pnpm monorepo. `apps/*` are deployable Cloudflare Workers, and direct children of `packages/*` with a `package.json` are shared packages. Projects nested under `packages/subgraphs/` build on their own, outside the workspace. `.archive/` holds code that is no longer built or tested.
+pnpm monorepo: `apps/*` are Cloudflare Workers, `packages/*` are shared packages. `packages/subgraphs/*` build on their own, outside the workspace. `.archive/` is not built or tested.
 
-Before changing product behavior or a protocol, read the relevant [specification](docs/specs/README.md). Use [the glossary](docs/CONTEXT.md) for domain terms. Setup and deployment live in [the runbook](docs/runbook.md).
+Before changing product behavior or a protocol, read the relevant [specification](docs/specs/README.md). Domain terms are in [the glossary](docs/CONTEXT.md), operations in [the runbook](docs/runbook.md).
 
-Before changing frontend UI or styling under `apps/app`, `apps/dash`, `apps/gate`, `packages/ui` or `packages/styles`, read `.agents/rules/frontend-design.md`.
+## Before editing
 
-## Toolchain
+Triage read-only. If requirements, product behavior, interfaces or architecture are open, settle them with the user first. When sources disagree, trust tests and code, then `docs/specs/`, then other documents, and say which you followed.
 
-Vite+ (`vp`) drives builds, tests, linting and formatting. Package `vite.config.ts` files configure each app. The root one holds shared lint and format policy, and its comments record the exceptions. Database work uses `void db`.
+Record a decision a maintainer will question, with its reason, where it applies: a spec for product and protocol, `docs/architecture.md` for platform, the runbook for operations. Edit in place; Git keeps history. Update the document a change makes wrong in the same change. Keep plans and working notes out of the repository.
 
-- Use the root `package.json` scripts: `pnpm check`, `pnpm test`, `pnpm fallow:audit`, `pnpm e2e`. Install with `pnpm install --frozen-lockfile`. `pnpm check` also type-checks the rights subgraph's scripts, so install that project too: `pnpm --ignore-workspace --dir packages/subgraphs/rights install --frozen-lockfile`.
-- `pnpm e2e` rewrites `apps/*/void.lock.json` with local values. Restore them afterwards and never commit the result. It uses fixed ports, so run one at a time.
-- Keep lint strict. Suppress a rule only on the narrowest line, with the reason: `// oxlint-disable-next-line <rule> -- <why>`.
-- Fallow fails a pull request on the unused code, duplication and complexity it introduces. Before deleting code it calls unused, confirm with `pnpm exec fallow dead-code --trace <file>:<export>` or `--trace-dependency <name>`. When Void adds a file-routed directory, add it to `entry` in `.fallowrc.json`.
-- Upgrade Vite+ together with its `oxlint`, `oxfmt` and `vite-plus-core` overrides in `pnpm-workspace.yaml`.
+## Checks
 
-All three frontends use Preact. Shared components and page tooling live in `@fuda/ui`; `@fuda/libs/query` exposes the Preact query hooks. Keep the API's `@fuda/ui/wallet-button` Hono HTML helper independent of the frontend renderer.
+Install with `pnpm install --frozen-lockfile`, plus `pnpm --ignore-workspace --dir packages/subgraphs/rights install --frozen-lockfile`, because `pnpm check` type-checks that project.
+
+While working, run the narrowest check that covers the change. Before calling a change complete, run `pnpm check`, `pnpm test` and `pnpm fallow:audit` on the final content, plus `pnpm e2e` when a frontend or api route changed, and report each result. A result holds until the checked content changes. For documentation only, read the diff and run `git diff --check`. Say what you could not verify, such as real devices and deployed services.
+
+Before deleting code Fallow calls unused, confirm it with `pnpm exec fallow dead-code --trace <file>:<export>`.
+
+## Pull requests
+
+Each multi-PR feature uses one `feat/<topic>` branch from `main`. Base each PR on it, or on one other open PR at most one level deep. Merge bottom-up. Retarget the upper PR to `feat/<topic>` before the lower branch is deleted, because GitHub closes a PR whose base is gone. Finish with one PR from `feat/<topic>` to `main`, after full checks and an independent review.
 
 ## Evidence
 
-To prove a user-facing change on the local stack, follow `.agents/skills/verify-fuda/SKILL.md`. Save screenshots, recordings and review evidence under `artifacts/<YYYY-MM-DD>-<task>/`, which is Git-ignored. Use `/tmp` for disposable scripts and logs. Builds and tests must not depend on either. When handing off a capture, give its absolute path, viewport, locale, theme and any fictional data.
-
-## D1 writes
-
-Batch a variable-length, multi-row D1 statement below D1's limit of 100 bound parameters per statement.
+Prove a user-facing change with the `verify-fuda` skill. Save captures under `artifacts/<YYYY-MM-DD>-<task>/`, which Git ignores. Hand off a capture with its absolute path, viewport, locale, theme and the fact that its data is fictional.

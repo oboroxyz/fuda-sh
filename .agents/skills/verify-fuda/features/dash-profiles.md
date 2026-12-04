@@ -16,16 +16,16 @@ An operator with two venues switches between them from the venue-name button abo
 
 ## Driving it with fuda-verify
 
+All four sub-features follow `packages/e2e/tests/dash/profiles.e2e.ts`. Translate its `screen` calls to `page`.
+
 Preconditions:
 
 - `fuda-verify up dash` is ready and `doctor` reports `"ok": true`.
 - Two venues owned by one operator. Reuse `operatorWithTwoProfiles()` and `claimCard()` from `packages/e2e/tests/support/operator.ts` by importing them into the journey. Then call `signInOperator(first.token)`.
 
-- **Counts.** `page.goto('/cards')`. The `row` for the first venue's card shows `1` and `1` after `claimCard(first)`, and `Total stamps` reads `1`.
-- **Draft.** Choose `+ Add card`, then `getByLabel('Card title', { exact: true }).fill('Unsent draft')`. Choose `Profile` in the sidebar.
-- **Switch.** `getByRole('button', { name: first.issuer.name, exact: true }).click()`, then click the button matching `@<second handle>`. The venue button now reads the second venue's name, its card row shows `0` and `0`, and `Total stamps` reads `0`.
-- **Draft reset.** `page.goto('/cards/new')`. `Card title` holds the default `Membership`, not the draft.
-- **Stale tab.** Run the second test in `packages/e2e/tests/dash/profiles.e2e.ts` as the recipe. After saving, `apiRequest('/issuers/me', ..., { token })` for both venues returns their original names.
+What the tests do not show:
+
+- Prove the stale-tab case with `apiRequest('/issuers/me', ..., { token })` for both venues, which must return their original names.
 
 ## Gotchas
 

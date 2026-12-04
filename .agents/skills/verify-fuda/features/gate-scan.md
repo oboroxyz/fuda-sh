@@ -20,21 +20,19 @@ Staff at a door scan a member's pass on the gate. A valid pass shows a full-scre
 
 ## Driving it with fuda-verify
 
+Every sub-feature has a test in `packages/e2e/tests/gate/scan.e2e.ts`. Follow its steps with `page` instead of `screen`. `packages/e2e/journeys/gate-bearer-once.ts` is the `fuda-verify drive` journey for `scan-admit`, `scan-already-used` and `scan-no-venue`, and it is the model for proof steps and D1 reads.
+
 Preconditions:
 
 - `fuda-verify up gate` is ready and `fuda-verify doctor` reports `"ok": true`.
-- A Bearer Right from `seed.bearer()` for single-use admission, or `seed.pass()` for a venue pass.
+- A Bearer Right from `seed.bearer()` for single-use admission, or `seed.pass()` and `seed.venue()` for venue passes. The venue test makes two shops and presents one shop's pass at the other's station.
 - Journey viewport 1024×768, a tablet in landscape.
 
-- **Open scanner.** `page.goto('/')`. The header shows `no venue set: any shop's pass is admitted`, and a textbox named `paste fuda:v1:… or 0x…` with a `Check` button is visible.
-- **Admit.** `getByRole('textbox', { name: 'paste fuda:v1:… or 0x…' }).fill(right.qr)`, then `getByRole('button', { name: 'Check' }).click()`. A button whose name matches `/tap to scan again/` contains `ADMIT`.
-- **Scan again.** Click that verdict button. The paste box returns.
-- **Already used.** Fill the same `qr` and choose `Check`. The verdict contains `REJECT` and `ALREADY_USED`.
-- **Side effects.** `d1("select slot from slots where uid = '<uid>'")` returns one row. `d1("select decision, reason, path from entry_log where uid = '<uid>' order by id")` returns `qr ADMIT OK`, then `qr REJECT ALREADY_USED`.
-- **Unreadable input.** Fill `hello` and choose `Check`. The verdict contains `REJECT` and `not a fuda pass`, and `entry_log` gets no row.
-- **Reader-only station.** `page.goto('/?camera=off')`. The page shows `present your pass` and has no paste box. `page.keyboard.type(right.qr)` and then `page.keyboard.press('Enter')` show a verdict. Typing a second scan while the verdict shows replaces it.
-- **Venue station.** `const shop = await seed.pass('Shop A')`, `const other = await seed.venue('Shop B')`. `page.goto('/?venue=' + other.handle)`, so the header shows `checking for @<handle>`. Scanning `shop.qr` shows `WRONG_VENUE`. `page.goto('/?venue=' + shop.handle)` and scanning the same `qr` shows `ADMIT`.
-- **Proof.** `packages/e2e/journeys/gate-bearer-once.ts` covers `scan-admit`, `scan-already-used` and `scan-no-venue`, with steps `scanner-ready`, `qr-entered`, `first-scan-admit` and `second-scan-already-used`, plus `slots` and `entryLog` notes.
+What the tests do not show:
+
+- The paste box is the textbox named `paste fuda:v1:… or 0x…`. The verdict is the button matching `/tap to scan again/`.
+- Single-use consumption: `d1("select slot from slots where uid = '<uid>'")` returns one row, and `entry_log` for the uid reads `qr ADMIT OK`, then `qr REJECT ALREADY_USED` (the journey reads both). `not a fuda pass` adds no `entry_log` row.
+- On a reader-only station (`/?camera=off`) the page shows `present your pass` and has no paste box.
 
 ## Gotchas
 

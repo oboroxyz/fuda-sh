@@ -50,7 +50,7 @@ Deeper background: [naming spec](../specs/ens-naming.md) · [why one shared hybr
 | Goes dark | while expired or unregistered | on revoke, or when the venue namespace becomes inactive |
 | Transferable | no (role bitmap `0`) | n/a |
 
-A venue's public handle **is** its ENS label, and the same `isIssuerHandle` grammar validates both. A member number is 12 random characters from a 28-character confusable-free alphabet plus a Luhn mod 28 check character, so it reveals no issue order and no member count.
+A venue's public handle **is** its ENS label, and the same `isIssuerHandle` grammar validates both. A member number is random, with a check character, so it reveals no issue order and no member count.
 
 ## What was built
 
@@ -119,7 +119,7 @@ The registrar consumes the nonce before the registry call, so a revert rolls eve
 
 | Surface | ENS involvement |
 | --- | --- |
-| `POST /ens/gateway` on `api.fuda.sh` | The CCIP-Read gateway, outside `/v1` because its URL is configured in the deployed resolver. 120/h per IP, `no-store` |
+| `POST /ens/gateway` on `api.fuda.sh` | The CCIP-Read gateway, outside `/v1` because its URL is configured in the deployed resolver. rate limited per IP, `no-store` |
 | Standard card issuance | Writes the member's name into the mirror, best-effort |
 | Revoke | Takes that member name dark |
 | Dashboard | Shows the venue's name and runs the one-press claim |
@@ -180,7 +180,7 @@ Open the hackathon ENS Explorer, <https://hackathon-deployment-portal-app.ens-cf
 ```sh
 pnpm install --frozen-lockfile
 
-# resolver + registrar: 70 Hardhat 3 Solidity test functions, plus the
+# resolver + registrar: the Hardhat 3 Solidity tests, plus the
 # TypeScript suite covering the pinned manifest, preflight and vouchers
 pnpm --filter @fuda/ens-contracts test
 
@@ -229,35 +229,4 @@ Rerun the calls to establish current state.
 
 ## Source map
 
-**Contracts** in [`packages/ens-contracts/contracts/`](../../packages/ens-contracts/contracts)
-
-| File | What |
-| --- | --- |
-| [`FudaResolver.sol`](../../packages/ens-contracts/contracts/FudaResolver.sol) | `resolve`: name → nearest claim marker → `getOwner` → onchain answer, selector-specific empty, or `OffchainLookup`. `resolveWithProof`: verify, re-staticcall, require an identical envelope. `markIssuer`: registrar-only, append-only |
-| [`FudaSubnameRegistrar.sol`](../../packages/ens-contracts/contracts/FudaSubnameRegistrar.sol) | `claim` / `renew` / `setVoucherSigner`; EIP-712 domain pinned to chain 11155111; registers `owner=issuer, subregistry=0, resolver=shared, roles=0`, then `markIssuer` |
-| [`interfaces/IUserRegistry.sol`](../../packages/ens-contracts/contracts/interfaces/IUserRegistry.sol) | the entire ENSv2 interface fuda uses: `register`, `renew`, `getOwner` |
-| [`libraries/FudaECDSA.sol`](../../packages/ens-contracts/contracts/libraries/FudaECDSA.sol) | strict 65-byte low-s recovery, shared by both contracts |
-| [`test/`](../../packages/ens-contracts/test) | 70 Solidity test functions, including `testRegistryFailureNeverFallsBackOffchain`, `testRegisteredIssuerHasNoTransferRole`, `testRejectsWrongChainAtConstruction`, `testAcceptsTypeScriptConformanceVector` |
-
-**Deployment manifest and tooling** in [`packages/ens-contracts/src/`](../../packages/ens-contracts/src)
-
-| File | What |
-| --- | --- |
-| [`deployment.ts`](../../packages/ens-contracts/src/deployment.ts) | the 40 pinned hackathon addresses and code hashes, `ENS_HACKATHON_CHAIN`, the Enhanced Access Control bit layout |
-| [`vouchers.ts`](../../packages/ens-contracts/src/vouchers.ts) | `claimVoucherTypedData`, `renewVoucherTypedData`, `toRegistryExpiry` |
-| [`deploy/preflight.ts`](../../packages/ens-contracts/src/deploy/preflight.ts) | read-only: chain id, Universal Resolver override, code hashes, address-family purity |
-| [`deploy/topology.ts`](../../packages/ens-contracts/src/deploy/topology.ts) | resumable deployment; resolver set on the parent; `REGISTRAR \| RENEW` granted |
-| [`deploy/verify.ts`](../../packages/ens-contracts/src/deploy/verify.ts) | the read-only topology check behind `ens:verify` |
-
-**Gateway, mirror and claim** in [`apps/api/src/ens/`](../../apps/api/src/ens)
-
-| File | What |
-| --- | --- |
-| [`handlers/ens-gateway.ts`](../../apps/api/src/handlers/ens-gateway.ts) | `POST /ens/gateway`: rate limit, EIP-3668 error shapes, `no-store` |
-| [`gateway.ts`](../../apps/api/src/ens/gateway.ts) | decode `resolve(bytes,bytes)`, check selector and node, lookup, sign |
-| [`lookup.ts`](../../apps/api/src/ens/lookup.ts) | answers only `offchain` and `claimed` rows, expiry-aware |
-| [`mirror.ts`](../../apps/api/src/ens/mirror.ts) | member names at issuance, venue names on claim, darkening on revoke |
-| [`handlers/ens-claim.ts`](../../apps/api/src/handlers/ens-claim.ts) | voucher signing, receipt-confirmed recording, paymaster sponsorship |
-| [`conformance.test.ts`](../../apps/api/src/ens/conformance.test.ts) | hex vectors shared with the Solidity suite |
-
-Every surface uses the same handle and member-number grammar, from [`packages/sdk/src/member-number.ts`](../../packages/sdk/src/member-number.ts).
+The contracts and their tests are in [`packages/ens-contracts/`](../../packages/ens-contracts), where `src/deployment.ts` pins the hackathon addresses and `scripts/` holds the deployment tooling. The gateway, mirror and claim code is in [`apps/api/src/ens/`](../../apps/api/src/ens) and [`apps/api/src/handlers/`](../../apps/api/src/handlers) (`ens-gateway.ts`, `ens-claim.ts`). Every surface uses the same handle and member-number grammar, from [`packages/sdk/src/member-number.ts`](../../packages/sdk/src/member-number.ts).

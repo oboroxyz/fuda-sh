@@ -16,16 +16,18 @@ An operator registers an outside app on the dashboard, approves it on the OAuth 
 
 ## Driving it with fuda-verify
 
+All four sub-features follow `packages/e2e/tests/dash/connected-apps.e2e.ts`. Translate its `screen` calls to `page`.
+
 Preconditions:
 
 - `fuda-verify up dash` is ready and `doctor` reports `"ok": true`.
 - An operator with a venue: `const op = await seed.operator()` and a venue made with `apiRequest('/issuers', ..., { method: 'POST', token: op.token, body })`, or the `operatorWithTwoProfiles()` helper in `packages/e2e/tests/support/operator.ts`. Then call `signInOperator(token)`.
 - For the full round trip, a loopback client. `startConnectedClient` in `packages/e2e/tests/support/connected-client.ts` serves one on a random `localhost` port.
 
-- **Register.** `page.goto('/apps')`, `getByLabel('App name').fill(name)`, `getByLabel(/^Return addresses/).fill(origin + '/')`, then `getByRole('button', { name: 'Register', exact: true }).click()`. An `article` containing the name shows text matching `/^app_[0-9a-f]{32}$/`.
-- **Consent.** `page.goto('/oauth/authorize?' + params)`, with `client_id`, `code_challenge` (S256), `redirect_uri`, `response_type=code` and `scope`. The app name is visible. Choose the venue `radio` and then `Approve`. The browser lands on `redirect_uri` with `?code=`.
-- **Revoke.** `page.goto('/apps')`. In the `article` for the app and venue, choose `Revoke`. `No app is approved right now.` is visible.
-- **Side effect.** Exchange the code at `POST /v1/oauth/token` before revoking, then call `GET /v1/connect/cards` with the bearer token. It answers 200 before revoking and 401 after.
+What the tests do not show:
+
+- The authorize URL needs `client_id`, `code_challenge` (S256), `redirect_uri`, `response_type=code` and `scope`.
+- Exchange the code at `POST /v1/oauth/token` before revoking, then call `GET /v1/connect/cards` with the bearer token. It answers 200 before revoking and 401 after.
 
 ## Gotchas
 

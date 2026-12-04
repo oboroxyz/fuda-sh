@@ -39,7 +39,12 @@ const freshMemberNumber = async (db: Db, issuerId: string): Promise<string | nul
   const taken = await db
     .select({ memberId: members.memberId })
     .from(members)
-    .where(and(eq(members.issuerId, issuerId), inBound(members.memberId, withinBound(candidates, MEMBER_NUMBER_DRAWS))))
+    .where(
+      and(
+        eq(members.issuerId, issuerId),
+        inBound(members.memberId, withinBound(candidates, MEMBER_NUMBER_DRAWS)),
+      ),
+    )
   const used = new Set(taken.map((row) => row.memberId))
   return candidates.find((candidate) => !used.has(candidate)) ?? null
 }

@@ -13,7 +13,7 @@ API paths below are under `/v1`. Terms such as Card, Right, Holder and Member se
 - **fuda checks a requirement twice.** The claim check runs before a pass is issued and records evidence. The presentation check reads the chain wherever a verdict is produced, including admission, preview, the pass page and Badge submission.
 - **One adapter per kind.** An adapter declares the config schema, the subject it checks, the claim check and the presentation check. Adapters live in `apps/api`. The hosted service loads no third-party adapter.
 - **The subject today is an address.** A requirement accepts `identity: none` or `identity: address`, with `record: offchain`. The `address` identity needs a requirement. Requirements with `passkey`, `sensitive` or `record: onchain` answer `400 bad_input`.
-- **Contracts are allowlisted per deployment.** The api's `IP_REGISTRIES` value lists the registries it accepts, beside the other chain addresses in `apps/api/targets.jsonc`. A requirement that names another contract answers `400 bad_input`. The allowlist is checked again at claim and presentation. A removed registry is unmet with `registry-not-allowed`, without reading that registry. fuda reads only the deployment's own chain.
+- **Contracts are allowlisted per deployment.** The api's `IP_REGISTRIES` var lists the registries it accepts (`apps/api/src/env.ts`). It goes into a target's `vars` in `apps/api/targets.jsonc` once a registry is deployed. A requirement that names another contract answers `400 bad_input`. The allowlist is checked again at claim and presentation. A removed registry is unmet with `registry-not-allowed`, without reading that registry. fuda reads only the deployment's own chain.
 - **A requirement is never an issuing shortcut.** The MCP `issue_pass` tool answers `holder_must_claim` on requirement Cards and on Cards whose identity is not `none`. The admin `POST /issue` issues a Right outside any Card and takes no Card id.
 
 ## Identity decides presentation
@@ -32,31 +32,13 @@ It takes none of the Sensitive limits. The entry log keeps the decision and the 
 
 [ERC-8432](https://github.com/sgc-web3/ERCs/blob/ipasset-and-license-registry/ERCS/erc-8432.md) is a draft standard for an on-chain registry of IP assets, licence terms and licence agreements. An agreement binds one asset, one terms record and one holder address. The asset owner grants and revokes it.
 
-```jsonc
-{
-  "kind": "erc8432-agreement",
-  "registry": "0x…", // an allowlisted registry on the attestation chain
-  "assetId": "0x…", // bytes32
-  "termsId": "0x…", // bytes32, optional: accept only agreements on these terms
-}
-```
+The config is `{ kind, registry, assetId, termsId? }` (`packages/sdk/src/requirements.ts`). The registry must be allowlisted, and `termsId` limits the claim to agreements on those terms. The adapter is `apps/api/src/requirements/erc8432-agreement.ts`, and `REQUIREMENT_DETAILS` in the SDK lists the details an unmet requirement can carry.
 
-| Check | Reads | Passes when |
-| --- | --- | --- |
-| Claim | `activeAgreementsOf(assetId, holder, cursor, limit)`, then `agreementOf(agreementId)` | an active agreement held by the address binds the asset, its `creationMode` is `GRANT`, and its terms match `termsId` when one is set |
-| Presentation | `isActiveAgreementHolder(agreementId, assetId, holder)` | it answers `true` |
+The claim check passes when an active agreement held by the address binds the asset, its `creationMode` is `GRANT`, and its terms match `termsId` when one is set. The presentation check asks the registry whether that agreement is still active for the holder.
 
 The claim check examines the 1,000 most recent agreement records of the asset. Anyone can add records with `acquireAgreement`, so searching the oldest records could hide every later grant. A claim may name `agreementId` to skip the search; the api then reads that one agreement.
 
 The evidence is one URI, `ipagreement:<chainId>:<registry>/<agreementId>`, stored with the Right in D1. The presentation check reads the agreement that the evidence names.
-
-| Detail | Meaning |
-| --- | --- |
-| `registry-not-allowed` | the deployment no longer accepts the registry |
-| `no-agreement` | the address holds no active agreement on the asset, or the search limit was reached |
-| `not-granted` | the agreement was self-acquired with `acquireAgreement` |
-| `wrong-terms` | the agreement is on terms other than `termsId` |
-| `agreement-inactive` | the agreement expired, was revoked, was frozen or moved to another holder |
 
 ## The licence key
 
@@ -103,13 +85,7 @@ sequenceDiagram
 
 ### Routes
 
-| Route | Purpose |
-| --- | --- |
-| `GET /issuers/me` | Adds `requirementRegistries`, the deployment's allowed registry addresses in lower case, empty when unset. The dashboard offers the requirement section only when this list is not empty |
-| `GET /issuers/:handle` | Each card adds `requirements`, so the member app knows which key to derive |
-| `POST /issuers/:handle/:slug/apply` `{ holderAddress, turnstileToken? }` | Adds the address to the Card's applicant list. `{ applied: true }`, also on a repeat. `404 not_found` on a Card with no requirement |
-| `GET /issuers/me/cards/:cardId/applicants` | Operator session. `{ applicants: { address, appliedAt }[], next }`, oldest first, 100 a page. `next` is the `?after=` value of the following page, or null. A malformed `after` answers `400 bad_input` |
-| `POST /issuers/:handle/:slug/issue` `{ holderAddress, signature, issuedAt, agreementId?, source?, turnstileToken? }` | The claim by address, with a signature and the claim check |
+Routes: `apps/api/routes/v1/issuers/`. `GET /issuers/me` adds `requirementRegistries`, the deployment's allowed registry addresses in lower case, empty when unset, and the dashboard offers the requirement section only when it is not empty. Each Card on `GET /issuers/:handle` adds `requirements`, so the member app knows which key to derive. `POST /issuers/:handle/:slug/apply` adds the address to the Card's applicant list and answers `{ applied: true }`, also on a repeat, and `404 not_found` on a Card with no requirement. `GET /issuers/me/cards/:cardId/applicants` is an operator-session list, oldest first, paged. `POST /issuers/:handle/:slug/issue` is the claim by address, with a signature and the claim check.
 
 Apply and claim omit browser credentials, as Sensitive claims do. They share the self-serve budget and the [claim bot check](./pass-types-and-flows.md#claim-bot-check). The applicant list holds the address and the time, and no account id.
 
@@ -117,16 +93,7 @@ The dashboard offers a separate requirement switch, off by default. Turning it o
 
 ### Claiming
 
-The holder address is lower case in the claim message. The SDK exports `claimMessage(cardId, holderAddress, issuedAt)`. The claim signs the string `fuda.sh:claim:v1:<cardId>:<holderAddress>:<issuedAt>` with the licence key, as an EIP-191 personal message. `issuedAt` is Unix seconds. A missing time, a time more than 300 seconds old or more than 60 seconds ahead answers `403 bad_signature`. The signature must cover that exact time. The api checks in this order, after the Card is found and after the bot check. A requirement Card verifies the signature before checking the claim window. An address with an existing pass can restore it or renew its evidence outside the window. A new address receives `409 card_closed` outside the window before requirements or capacity are checked. Apply still requires an open window.
-
-| Failure                                    | Answer                                                        |
-| ------------------------------------------ | ------------------------------------------------------------- |
-| no address or signature                    | `409 holder_must_claim`                                       |
-| address but no signature                   | `400 bad_input`                                               |
-| the signature does not recover the address | `403 bad_signature`                                           |
-| a requirement is not met                   | `403 requirement_unmet`, with `requirement: { kind, detail }` |
-| the chain cannot be read                   | `502 chain_error`                                             |
-| the Card is at capacity                    | `409 card_sold_out`                                           |
+The claim signs `claimMessage(cardId, holderAddress, issuedAt)` (`packages/sdk/src/constants.ts`) with the licence key, as an EIP-191 personal message over the lower-case holder address. A missing, stale or future `issuedAt`, a signature that does not recover the address, and a signature over another time answer `403 bad_signature`. A claim with no address or signature answers `409 holder_must_claim`. The handler is `apps/api/src/handlers/self-serve-issue.ts`, and the checks run after the Card is found and after the bot check. A requirement Card verifies the signature before checking the claim window. An address with an existing pass can restore it or renew its evidence outside the window. A new address receives `409 card_closed` outside the window before requirements or capacity are checked. Apply still requires an open window. An unmet requirement answers `403 requirement_unmet` with `requirement: { kind, detail }`, an unreadable chain `502 chain_error`, and a full Card `409 card_sold_out`.
 
 A Card maps each address to its current pass. If that pass expired or was revoked, a qualifying claim issues a replacement and reserves a new place. A used single-use pass stays the address's pass. After the requirements pass, the api reserves capacity with the same mechanism as other passes. D1 commits the unique address mapping, pass and ordered evidence together. A failed batch releases the place; if a concurrent claim for the same address won, the api reads and returns that pass. One case differs: when the concurrent claims compete for a Card's last place, the one that fails to reserve it can answer `409 card_sold_out` before the other has written its pass, and a retry then answers the pass. A crash between reserving and writing can strand a place, as with other passes. A repeated claim for a pass that has not expired or been revoked reserves no place and issues nothing new. It runs the presentation check on the pass the address already has. While that check holds, the claim answers the pass. When it fails, the claim check runs again: a newly granted agreement replaces the pass's evidence and the claim answers the same pass, and otherwise the claim answers `403 requirement_unmet`. A member whose agreement was revoked and granted again keeps the same pass while that pass has not expired or been revoked. To stop a member claiming again, the asset owner revokes the agreement. Revoking only the fuda pass does not stop a new claim.
 

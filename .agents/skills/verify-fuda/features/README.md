@@ -26,7 +26,7 @@ This directory is the maintained source for verifying fuda's user-facing behavio
 
 ## Feature entry contract
 
-Each feature file starts with an H1 title and one paragraph about the user-visible behavior. It then uses exactly four H2 sections in this order: `Sub-features`, `How to get to it (user POV)`, `Driving it with fuda-verify`, `Gotchas`. The driving section starts with `Preconditions:` and pairs each user action with its Playwright call and the observable result.
+Each feature file starts with an H1 title and one paragraph about the user-visible behavior. It then uses exactly four H2 sections in this order: `Sub-features`, `How to get to it (user POV)`, `Driving it with fuda-verify`, `Gotchas`. The driving section points at the e2e test or journey that already performs the steps, starts its own content with `Preconditions:`, and lists only what that test does not show.
 
 ## Features
 
