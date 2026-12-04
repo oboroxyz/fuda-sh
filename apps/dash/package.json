@@ -19,11 +19,11 @@
     "@fuda/styles": "workspace:*",
     "@fuda/ui": "workspace:*",
     "cn": "0.5.2",
-    "hono": "^4.13.19",
+    "hono": "^4.13.23",
     "preact": "11.2.0",
     "preact-render-to-string": "6.8.3",
     "valibot": "^1.5.0",
-    "viem": "^2.58.0"
+    "viem": "^2.58.8"
   },
   "devDependencies": {
     "@babel/core": "^8.1.3",
@@ -33,6 +33,6 @@
     "vite": "^8.2.2",
     "vitest": "5.1.0",
     "void": "1.12.0",
-    "void-preact": "0.1.7"
+    "void-preact": "0.1.8"
   }
 }

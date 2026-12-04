@@ -19,12 +19,12 @@
     "@fuda/ui": "workspace:*",
     "@simplewebauthn/browser": "^14.0.0",
     "@worldcoin/idkit-core": "^4.6.0",
-    "hono": "^4.13.19",
+    "hono": "^4.13.23",
     "preact": "11.2.0",
     "preact-render-to-string": "6.8.3",
     "valibot": "^1.5.0",
-    "viem": "^2.58.0",
-    "void-preact": "0.1.7"
+    "viem": "^2.58.8",
+    "void-preact": "0.1.8"
   },
   "devDependencies": {
     "@babel/core": "^8.1.3",
