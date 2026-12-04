@@ -31,7 +31,7 @@
     "typecheck": "vp check --no-fmt --no-lint",
     "fallow": "fallow",
     "fallow:audit": "fallow audit --base origin/main",
-    "test": "vp run --filter './apps/*' --filter './packages/*' test && pnpm --filter api test:scripts",
+    "test": "pnpm ci:test && vp run --filter './apps/*' --filter './packages/*' test && pnpm --filter api test:scripts",
     "e2e": "pnpm --filter @fuda/e2e e2e"
   },
   "devDependencies": {

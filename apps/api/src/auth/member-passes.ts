@@ -1,7 +1,9 @@
-import { and, desc, eq, inArray, isNull, ne, or } from 'drizzle-orm'
+import { MAX_LINKED_UIDS_PER_REQUEST } from '@fuda/sdk'
+import { and, desc, eq, isNull, ne, or } from 'drizzle-orm'
 import type { Hex } from 'viem'
 
 import { ZERO_ADDRESS } from '../chain/client.ts'
+import { inBound, withinBound } from '../db/bind-chunks.ts'
 import type { Db } from '../db/client.ts'
 import { cards, memberPasses, members } from '../db/schema.ts'
 
@@ -18,7 +20,7 @@ export const linkPasses = async (db: Db, accountId: string, uids: readonly Hex[]
     .leftJoin(cards, eq(cards.id, members.cardId))
     .where(
       and(
-        inArray(members.attestationUid, [...uids]),
+        inBound(members.attestationUid, withinBound(uids, MAX_LINKED_UIDS_PER_REQUEST)),
         eq(members.level, 'bearer'),
         or(isNull(cards.id), and(eq(cards.hasRequirements, false), ne(cards.identity, 'address'))),
       ),

@@ -1,7 +1,8 @@
 import { isMemberNumber } from '@fuda/sdk'
-import { and, eq, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm'
+import { and, eq, isNull, lte, ne, or, sql } from 'drizzle-orm'
 import type { Hex } from 'viem'
 
+import { inBound, withinBound } from '../db/bind-chunks.ts'
 import type { Db } from '../db/client.ts'
 import { issuerEnsName, memberEnsName } from './names.ts'
 import { ensNames } from './schema.ts'
@@ -132,7 +133,7 @@ export const darkenMemberName = async (db: Db, input: { now: number; rightUid: H
           and(
             eq(ensNames.rightUid, input.rightUid),
             eq(ensNames.kind, 'member'),
-            inArray(ensNames.status, ['offchain', 'claimed']),
+            inBound(ensNames.status, withinBound(['offchain', 'claimed'], 2)),
           ),
         ),
   )
