@@ -1,11 +1,12 @@
 import { entitlementWindow, generateMemberNumber, USAGE_MODEL } from '@fuda/sdk'
 import type { RequirementUnmet, IssueRequest, SelfServeIssueResponse } from '@fuda/sdk'
-import { and, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm'
+import { and, eq, isNull, lt, or, sql } from 'drizzle-orm'
 import type { Context } from 'hono'
 import type { Hex } from 'viem'
 
 import { ChainError, NoSignerError } from '../chain/client.ts'
 import { UnknownTransactionOutcomeError } from '../chain/unknown-transaction-outcome-error.ts'
+import { inBound, withinBound } from '../db/bind-chunks.ts'
 import type { Db } from '../db/client.ts'
 import { cards, members } from '../db/schema.ts'
 import type { issuers } from '../db/schema.ts'
@@ -38,7 +39,12 @@ const freshMemberNumber = async (db: Db, issuerId: string): Promise<string | nul
   const taken = await db
     .select({ memberId: members.memberId })
     .from(members)
-    .where(and(eq(members.issuerId, issuerId), inArray(members.memberId, candidates)))
+    .where(
+      and(
+        eq(members.issuerId, issuerId),
+        inBound(members.memberId, withinBound(candidates, MEMBER_NUMBER_DRAWS)),
+      ),
+    )
   const used = new Set(taken.map((row) => row.memberId))
   return candidates.find((candidate) => !used.has(candidate)) ?? null
 }

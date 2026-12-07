@@ -13,49 +13,17 @@ For local setup, start at [Local development](#12-local-development). API paths 
 
 ## 2. One-time chain setup
 
-Run these in order. Each one fills a placeholder that the next step or the deploy depends on.
+Run these in order. Each one fills a placeholder that the next step or the deploy depends on. The scripts are in `apps/api/scripts/`, and the values go into the `develop` block of `apps/api/targets.jsonc`.
 
 1. Fund the signer address (`privateKeyToAccount(SIGNER_PRIVATE_KEY).address`) with Base Sepolia ETH.
-2. Register the three fuda schemas on the EAS SchemaRegistry:
+2. Register the fuda schemas with `SIGNER_PRIVATE_KEY=0x… pnpm --filter api register-schemas`. Paste the `EAS_SCHEMAS` JSON it prints into `vars.EAS_SCHEMAS`.
+3. Attest the root `IssuerDelegation`, in which the signer delegates issuance to itself, with `SIGNER_PRIVATE_KEY=0x… pnpm --filter api attest-root-delegation`. Paste the `ISSUER_ADDRESS` and `DELEGATION_UID` it prints into `vars`. The script warns when `DELEGATION_UID` is already set but still proceeds, so the operator is responsible for idempotence. Run it once per deployment, because a second run mints a second, equally valid delegation.
 
-   ```bash
-   SIGNER_PRIVATE_KEY=0x… pnpm --filter api register-schemas
-   ```
+   Create the media bucket before the first deploy with `cf r2 buckets create --name fuda-media-dev`. Its `MEDIA_BUCKET` binding is already in `targets.jsonc`, and a configured bucket must exist before deployment. An absent binding makes logo upload answer `501 media_not_configured`. Every environment owns its own bucket, because an R2 bucket cannot be renamed and develop must never read or overwrite a production venue's mark. The buckets are `fuda-media-dev` here, `fuda-media` for mainnet, and `fuda-media-local` for remote-binding local runs only. Local dev simulates R2, so `fuda-media-local` rarely needs creating. Nothing outside `targets.jsonc` sees a bucket name: the public URL is `/assets/:handle/logo/:variant`, and D1 stores only the relative `logos/<uuid>` prefix. To swap a bucket later, copy the objects and edit one line.
 
-   The script prints each schema's UID and a ready-to-paste `EAS_SCHEMAS` JSON blob. Paste it into `vars.EAS_SCHEMAS` of the `develop` target in `apps/api/targets.jsonc`.
-
-3. Attest the root `IssuerDelegation`, in which the signer delegates issuance to itself:
-
-   ```bash
-   SIGNER_PRIVATE_KEY=0x… pnpm --filter api attest-root-delegation
-   ```
-
-   The script prints `ISSUER_ADDRESS` (the signer) and `DELEGATION_UID` (the new attestation). Paste both into the `develop` target's `vars` in `targets.jsonc`. If `DELEGATION_UID` is already set in the environment, the script warns but still proceeds. It attests under the newest `issuerDelegation` uid in an exported `EAS_SCHEMAS` when one is present, and otherwise under the deterministic uid of the current schema string (`apps/api/scripts/attest-root-delegation.ts:22-39`). The operator is responsible for idempotence. Run the script once per deployment, because a second run mints a second, equally valid delegation.
-
-   Create the media bucket before the first deploy:
-
-   ```bash
-   cf r2 buckets create --name fuda-media-dev
-   ```
-
-   Its `MEDIA_BUCKET` binding is already in `targets.jsonc`. An absent `MEDIA_BUCKET` binding makes logo upload answer `501 media_not_configured`. A configured bucket must exist before deployment. Every environment owns its own bucket, because an R2 bucket cannot be renamed and develop must never read or overwrite a production venue's mark. The buckets are `fuda-media-dev` here, `fuda-media` for mainnet, and `fuda-media-local` for remote-binding local runs only. Local dev simulates R2, so `fuda-media-local` rarely needs creating. Nothing outside `targets.jsonc` sees a bucket name. The public URL is `/assets/:handle/logo/:variant`, and D1 stores only the relative `logos/<uuid>` prefix. To swap a bucket later, copy the objects and edit one line.
-
-   `PUBLIC_BASE_URL` (`develop` `vars`) is the member-facing origin the dashboard's published card links to, `https://fuda.sh`. The `local` value is the app dev port. It never needs regenerating.
-
-4. Set the `develop` target's `vars.GRAPH_START_BLOCK` to a block at or before the first fuda attestation on Base Sepolia, for example the block of the schema registrations in step 1. The checked-in Sepolia value is `"7552655"`. A fresh deployment must verify its own value. This value is the start block of the EAS data source in the rights-subgraph manifest. It is not an API binding or a D1 cache floor. `pnpm graph:prepare` rejects zero, missing, and malformed values.
-5. Create the D1 database and paste its id into both `database_id` entries in `apps/api/targets.jsonc` (the `develop` and `local` targets):
-
-   ```bash
-   cf d1 create --name fuda-beta
-   ```
-
-6. Apply migrations to the remote database:
-
-   ```bash
-   pnpm --filter api migrate:remote
-   ```
-
-Apply migration `0009_session_audience.sql` before deploying the member-login API. It adds an audience, member or operator, to existing session storage and keeps old operator sessions. Member login uses the same API and signature-verification chain configuration as dashboard login. It needs no new Worker, domain or member database.
+4. Set the `develop` target's `vars.GRAPH_START_BLOCK` to a block at or before the first fuda attestation on Base Sepolia, for example the block of the schema registrations. A fresh deployment must verify its own value, because the checked-in one belongs to the existing deployment. It is the start block of the EAS data source in the rights-subgraph manifest, not an API binding or a D1 cache floor.
+5. Create the D1 database with `cf d1 create --name fuda-beta` and paste its id into both `database_id` entries in `apps/api/targets.jsonc` (the `develop` and `local` targets).
+6. Apply migrations to the remote database with `pnpm --filter api migrate:remote`.
 
 ### ERC-8432 registry for Card requirements
 
@@ -77,36 +45,14 @@ The D1 migrations create the `ens_names` mirror. The API exposes `POST /ens/gate
 
 Use only the dedicated deployment on Ethereum Sepolia (`11155111`). Every client must use its Universal Resolver override `0xd26f2040d083af1cd2962ba303f4bea0c4faf142`. Do not substitute normal Sepolia ENS addresses. Keep the parent, voucher, gateway, allocation, and EAS issuer keys separate, and never paste real keys into a checked-in file.
 
-Run the read-only preflight first:
+The scripts in `packages/ens-contracts/scripts/` run as `pnpm --filter @fuda/ens-contracts <script>` and read their inputs from the environment. `ENS_RPC_URL` is always needed. Run them in this order:
 
-```bash
-ENS_RPC_URL=https://… pnpm --filter @fuda/ens-contracts ens:preflight
-```
+1. `ens:preflight` is read-only. Run it first.
+2. `ens:parent:commit`, then `ens:parent:reveal`, register the parent with the two-step commit and reveal flow. Both take `ENS_PARENT_ADDRESS`, `ENS_PARENT_KEY`, `ENS_COMMITMENT_SECRET` and `ENS_PARENT_DURATION`. After a fresh successful commit you can safely rerun the commit command. It recognizes the existing commitment without sending and reports `readyAt` and `expiresAt`. Reveal is accepted when the confirmed commitment age is inclusively between the registrar's `MIN_COMMITMENT_AGE` and `MAX_COMMITMENT_AGE`. Before the minimum, the reveal command stops without sending. After the maximum, submit a new commit. Reuse the same `ENS_COMMITMENT_SECRET`, owner, and duration for reveal.
+3. `ens:topology:deploy` deploys and wires the fuda User Registry, shared resolver, and registrar, with `ENS_PARENT_KEY`, `ENS_VOUCHER_KEY` and `ENS_GATEWAY_SIGNER_KEY`. It is resumable. Set `ENS_PARENT_ADDRESS` as a public owner assertion, and set any already-created `ENS_USER_REGISTRY_ADDRESS`, `ENS_RESOLVER_ADDRESS`, and `ENS_REGISTRAR_ADDRESS` values before retrying. The command checks every supplied or discovered address for runtime code, owner, implementation, immutables, and compatible existing links before any later send. It reports a newly confirmed address before subsequent reads, so retain that public progress output if a verification read interrupts the run.
+4. `ens:verify` verifies the result from public values only: the parent, voucher signer and gateway signer addresses plus the three contract addresses.
 
-Register the parent with the two-step commit and reveal flow:
-
-```bash
-ENS_RPC_URL=https://… ENS_PARENT_ADDRESS=0x… ENS_PARENT_KEY=0x… ENS_COMMITMENT_SECRET=0x… ENS_PARENT_DURATION=31536000 pnpm --filter @fuda/ens-contracts ens:parent:commit
-ENS_RPC_URL=https://… ENS_PARENT_ADDRESS=0x… ENS_PARENT_KEY=0x… ENS_COMMITMENT_SECRET=0x… ENS_PARENT_DURATION=31536000 pnpm --filter @fuda/ens-contracts ens:parent:reveal
-```
-
-After a fresh successful commit, you can safely rerun the commit command. It recognizes the existing commitment without sending and reports `readyAt` and `expiresAt`. Reveal is accepted when the confirmed commitment age is inclusively between the registrar's `MIN_COMMITMENT_AGE` and `MAX_COMMITMENT_AGE`. Before the minimum, the reveal command stops without sending. After the maximum, submit a new commit. Reuse the same `ENS_COMMITMENT_SECRET`, owner, and duration for reveal.
-
-Deploy and wire the fuda User Registry, shared resolver, and registrar:
-
-```bash
-ENS_RPC_URL=https://… ENS_PARENT_KEY=0x… ENS_VOUCHER_KEY=0x… ENS_GATEWAY_SIGNER_KEY=0x… pnpm --filter @fuda/ens-contracts ens:topology:deploy
-```
-
-Topology deployment is resumable. Set `ENS_PARENT_ADDRESS` as a public owner assertion, and set any already-created `ENS_USER_REGISTRY_ADDRESS`, `ENS_RESOLVER_ADDRESS`, and `ENS_REGISTRAR_ADDRESS` values before retrying. The command checks every supplied or discovered address for runtime code, owner, implementation, immutables, and compatible existing links before any later send. The command reports a newly confirmed address before subsequent reads, so retain that public progress output if a verification read interrupts the run.
-
-Run standalone verification with public values only:
-
-```bash
-ENS_RPC_URL=https://… ENS_PARENT_ADDRESS=0x… ENS_VOUCHER_SIGNER_ADDRESS=0x… ENS_GATEWAY_SIGNER_ADDRESS=0x… ENS_USER_REGISTRY_ADDRESS=0x… ENS_RESOLVER_ADDRESS=0x… ENS_REGISTRAR_ADDRESS=0x… pnpm --filter @fuda/ens-contracts ens:verify
-```
-
-Preflight and standalone verification are read-only. The parent commit, parent reveal, and topology deployment commands mutate Sepolia.
+Preflight and verify are read-only. The parent commit, parent reveal, and topology deployment commands mutate Sepolia.
 
 **These steps have been run.** `fuda.eth` is registered and the topology is deployed and verified. The commands above stay here for a rebuild or a second environment. The addresses are in [`ens-naming.md`](./specs/ens-naming.md#shipped-implementation-boundary), and `ens:verify` re-checks them from public values alone. Live `.eth` resolution through a third-party client remains outstanding.
 
@@ -165,12 +111,6 @@ Chain errors retain the viem error class name but omit provider messages, URLs, 
 
 After deploying, the owner must simulate the paid provider being unavailable on the deployed Worker. Check a gate scan and smart-account signature, restore the provider, and confirm it is preferred again. Also check a normal issuance or revocation, confirm a rejected contract call stays rejected, and inspect Worker logs for credential leaks. Local HTTP tests do not establish deployed-provider behavior.
 
-Before deploying the signed venue flow, apply D1 migration `0033_signed_venue.sql`, which adds the nullable challenge venue. Deploy matching API and member-app builds so scoped challenges sign the same message. No user data migration is required.
-
-Verify additional passkey enrollment from Dash with a real authenticator. It first confirms an existing credential, then creates the new one. Cancel either prompt and confirm no key appears. Try to delete the last Sensitive recovery-copy holder through both audiences and confirm the deletion is refused. Wallet-only operators still use the separate account registration flow and retain their wallet-owned Issuers.
-
-For a Sensitive ticket, open `/signed?uid=<uid>&venue=<wrong-handle>` and confirm `WRONG_VENUE` without consuming the ticket. Repeat with the correct Handle and confirm the verdict names the actual `@<handle>`. Staff must check that Handle. The member can omit the pin before minting a new challenge. The phone is not a trusted gate. With Wallet integrations enabled, confirm that Sensitive downloads return 404. Also confirm that revocation and Card or Issuer edits send no Wallet request or push for the Sensitive ticket. Check that a Standard pass still updates.
-
 ## 4. Google Wallet setup
 
 1. Create a Google Wallet issuer account.
@@ -207,7 +147,7 @@ Without these steps an installed pass stays a snapshot and still works. [The spe
    void secret put APPLE_WEB_SERVICE_SECRET
    ```
    **Never change this value afterwards.** Each pass's token derives from it, and Apple never lets an update change a token. A new secret therefore strands every installed pass until its member adds the pass again.
-6. Deploy. Migration `0028` applies with it.
+6. Deploy. Migration `0030_apple_pass_updates.sql` applies with it.
 
 **Check it on a real iPhone.** APNs delivers pass updates only in production, so only a real phone proves that updates work. Watch the Worker's logs throughout.
 
@@ -246,17 +186,7 @@ The Graph endpoint is browser-visible. Use a public gateway key restricted to th
 
 ## 7. Build and deploy the rights subgraph
 
-Install the independent package, then generate and verify the deployable manifest from the Sepolia `EAS_SCHEMAS` and `GRAPH_START_BLOCK` values of the `develop` target in `apps/api/targets.jsonc`:
-
-```bash
-pnpm --ignore-workspace --dir packages/subgraphs/rights install --frozen-lockfile
-pnpm graph:prepare
-pnpm graph:codegen
-pnpm graph:test
-pnpm graph:build
-```
-
-`graph:prepare` rejects missing or placeholder values. Its CLI reads the `develop` target's vars and `config/base-sepolia.json`, not the `production` target. Create the subgraph in Graph Studio, then authenticate and deploy from its independently installed package:
+Install the independent package with `pnpm --ignore-workspace --dir packages/subgraphs/rights install --frozen-lockfile`, then run `pnpm graph:prepare`, `pnpm graph:codegen`, `pnpm graph:test` and `pnpm graph:build` from the repository root. `graph:prepare` generates and verifies the deployable manifest from the `develop` target's `EAS_SCHEMAS` and `GRAPH_START_BLOCK` in `apps/api/targets.jsonc` and from `config/base-sepolia.json`, never from the `production` target, and rejects missing or placeholder values. Create the subgraph in Graph Studio, then authenticate and deploy from its independently installed package:
 
 ```bash
 cd packages/subgraphs/rights
@@ -264,9 +194,9 @@ pnpm --ignore-workspace exec graph auth --studio <DEPLOY_KEY>
 pnpm --ignore-workspace exec graph deploy --studio <SUBGRAPH_SLUG>
 ```
 
-Removing the Announcer data source and the `Announcement` entity changes the subgraph, so deploy it as a new version in Studio and wait for it to sync before pointing clients at it. A browser client bakes `VITE_GRAPH_RIGHTS_ENDPOINT` in at build time, so update it to the new version's query URL and redeploy the app and the dashboard.
+Deploy a changed subgraph as a new version in Studio and wait for it to sync before pointing clients at it. A browser client bakes `VITE_GRAPH_RIGHTS_ENDPOINT` in at build time, so update it to the new version's query URL and redeploy the app and the dashboard.
 
-Use the Studio query URL for the controlled event demo. Before building the browser clients, provision a public gateway endpoint (or a same-origin proxy) and use it as `VITE_GRAPH_RIGHTS_ENDPOINT`. Deployment and receipt comparison need a live check. Verify them with §9 below and [`integrations/thegraph.md`](./integrations/thegraph.md).
+The Studio query URL is for the controlled event demo. Before building the browser clients, provision a public gateway endpoint (or a same-origin proxy) and use it as `VITE_GRAPH_RIGHTS_ENDPOINT`. Verify the deployment with §9 below and [`integrations/thegraph.md`](./integrations/thegraph.md).
 
 ## 8. Deploy order
 
@@ -283,23 +213,23 @@ VITE_GRAPH_RIGHTS_ENDPOINT=<PUBLIC_GRAPH_ENDPOINT> \
   pnpm --filter app run deploy
 ```
 
-Everything deploys with Void ([Void deployment](architecture.md#void-deployment)). No package depends on Wrangler directly. `vp preview` runs a built Worker locally in workerd. Resource creation examples use the separately installed Cloudflare `cf` CLI.
+Everything deploys with Void ([Void deployment](architecture.md#void-deployment)), and no package depends on Wrangler directly. Resource creation examples use the separately installed Cloudflare `cf` CLI.
 
-The API uses Void server routing: add method exports under `apps/api/routes/`, backed by `src/handlers/`. All four target projects (`local`, `e2e`, `develop`, `production`) share that tree through `routes` links. Keep their ordered middleware re-exports aligned. API request initialization and error handling live in `apps/api/src/middleware.ts`; `src/runtime.ts` supplies chain configuration. See [API routing](architecture.md#api-routing).
+The API uses Void server routing: method exports under `apps/api/routes/`, backed by `src/handlers/` ([API routing](architecture.md#api-routing)). All four target projects (`local`, `e2e`, `develop`, `production`) share that tree through `routes` links, so keep their ordered middleware re-exports aligned.
 
-The api's `deploy` script runs `void deploy --platform cloudflare` in `apps/api/targets/develop`, the Void project for the live Sepolia Worker `fuda-api`. Its config comes from the `develop` block of `apps/api/targets.jsonc`, which declares `api.fuda.sh` as a custom domain. The shared target config explicitly sets `inference.build` to `vp build`, because these nested Void projects have no package manifest of their own from which to infer the workspace build command. The zone must already be on the account. The `fuda.sh/@*` redirect is a zone-level Single Redirect, and Void does not manage it. `void deploy` also applies pending D1 migrations before it uploads the Worker, and saves a D1 restore point first, because each target's `db/migrations` link makes them visible to Void. `pnpm --filter api migrate:remote` applies them without a deploy. Either way, run it from an up-to-date checkout: "up to date" only means nothing in this checkout is pending.
+The api's `deploy` script runs `void deploy --platform cloudflare` in `apps/api/targets/develop`, the Void project for the live Sepolia Worker `fuda-api`. Its config is the `develop` block of `apps/api/targets.jsonc`, which declares `api.fuda.sh` as a custom domain. The shared target config sets `inference.build` to `vp build`, because these nested Void projects have no package manifest from which to infer the workspace build command. The zone must already be on the account. The `fuda.sh/@*` redirect is a zone-level Single Redirect, and Void does not manage it. `void deploy` saves a D1 restore point and applies pending D1 migrations before it uploads the Worker, because each target's `db/migrations` link makes them visible to Void. `pnpm --filter api migrate:remote` applies them without a deploy. Either way, run it from an up-to-date checkout: "up to date" only means nothing in this checkout is pending.
 
 Run a deploy through its package script, from the repository root: `pnpm --filter api run deploy`, or `pnpm --filter <app> run deploy` for a frontend. `void deploy` runs `vp build`, and `vp` is on `PATH` only inside a package script, so calling the `void` binary directly stops with `vp: command not found`. For an api command with no script, such as `void secret list`, call the binary from the target directory: `../../node_modules/.bin/void secret list`. The targets have no `package.json`, so `pnpm exec void` fails there with `Command "void" not found`. A frontend has a `package.json`, so use `pnpm --filter <app> exec void <command>`.
 
-The `migrate:*` scripts use `void db migrate` (with `--remote` for Cloudflare), and `d1:local` uses `void db execute`. Pass SQL as a positional argument, for example `pnpm --filter api d1:local "SELECT name FROM sqlite_master"`. Each target’s `db/migrations` symlink points at the single hand-written `apps/api/migrations` history. Remote operations retain `d1_migrations`. Local databases track their history in `_void_migrations`. A local database with only Wrangler's history stops with an error, and `void db reset` recreates it. The local CLI materializes the target config before choosing the DB ID, so it uses the dev server’s existing `targets/local/.void` database even on a fresh checkout. `better-sqlite3` is built for these local commands. Existing destructive SQL has explicit Void approval pragmas. Migration names and executable SQL are unchanged. If remote history contains migration names absent from this checkout, identify their deployment branch before applying new SQL. Do not delete history rows or rename applied files to make the histories match.
+Pass SQL to `d1:local` as a positional argument, for example `pnpm --filter api d1:local "SELECT name FROM sqlite_master"`. Each target's `db/migrations` symlink points at the single hand-written `apps/api/migrations` history. Remote databases track applied migrations in `d1_migrations`, local ones in `_void_migrations`. A local database with only Wrangler's history stops with an error, and `void db reset` recreates it. The local CLI materializes the target config before choosing the DB ID, so it uses the dev server's existing `targets/local/.void` database even on a fresh checkout. If remote history contains migration names absent from this checkout, identify their deployment branch before applying new SQL. Do not delete history rows or rename applied files to make the histories match.
 
 To check the generated Worker config without shipping, run `pnpm --filter api exec sh -c 'cd targets/develop && vp build'` and read `targets/develop/dist/ssr/wrangler.json`.
 
-The three frontends' `deploy` scripts run `void deploy --platform cloudflare`; their configs explicitly set `inference.build` to `vp build` so deployment uses the workspace toolchain. Void builds with `vp build` and deploys a Worker with the static assets ([Frontend Workers](architecture.md#frontend-workers)). Every Worker forwards the browser's `/api/*` calls to the api with the visitor's IP in `x-real-ip`, which the api's rate limits read as `CF-Connecting-IP` on a same-zone subrequest. The dashboard and the member app render their pages in their Worker and keep their sessions in HttpOnly cookies. The gate stays a single-page app with only the forward. Each app's `void.config.ts` holds its Worker name (`fuda-gate`, `fuda-dash`, `fuda-app`) and its custom-domain route (`gate.fuda.sh`, `dash.fuda.sh`, `app.fuda.sh`). `vp build` inside `void deploy` reads the build environment above.
+The three frontends' `deploy` scripts run `void deploy --platform cloudflare`, and their configs set `inference.build` to `vp build` so deployment uses the workspace toolchain. Void builds and deploys a Worker with the static assets ([Frontend Workers](architecture.md#frontend-workers)). Every Worker forwards the browser's `/api/*` calls to the api with the visitor's IP in `x-real-ip`, which the api's rate limits read as `CF-Connecting-IP` on a same-zone subrequest. Each app's `void.config.ts` holds its Worker name and custom domain. `vp build` inside `void deploy` reads the build environment above.
 
 `pnpm --filter <app> exec void info` checks a config offline. To run a frontend's built Worker before deploying it, build it (`pnpm --filter <app> build`), then from the app directory run `VOID_INSPECTOR_PORT=false vp preview --port <port>` against a local api. Set `API_BASE_URL=http://localhost:8787` in the build shell, because the Worker variable is written at build time. The preview keeps the request's own localhost host, so no custom-domain rewrite applies.
 
-The three frontends use Preact with the exact dependency combination in [Preact frontends](architecture.md#preact-frontends). After the migration deploy, check real camera permission and teardown, hardware-reader input, passkey cancellation and PRF recovery across real devices, wallet sign-in and Wallet saves, Turnstile, and live-chain entry and ENS claims. Local Chromium fixtures do not verify Safari, WebKit, Firefox, platform authenticators or external services.
+The three frontends use Preact ([Preact frontends](architecture.md#preact-frontends)). After a deploy, check on real devices what local Chromium fixtures cannot verify (Safari, WebKit, Firefox, platform authenticators and external services): camera permission and teardown, hardware-reader input, passkey cancellation and PRF recovery, wallet sign-in and Wallet saves, Turnstile, and live-chain entry and ENS claims.
 
 Every deploy script passes `--platform cloudflare`. Void otherwise reads the destination from the Git-ignored `.void/project.json`, and a checkout without that file offers to link the existing Worker. That handoff flow is only for adopting a Worker that Void does not manage yet. All live Workers are already on Void, so decline it if it appears. A new Worker needs its first deploy to run interactively, from one machine. Void signs in to Cloudflare and writes the project's `void.lock.json` (`apps/api/targets/<target>/void.lock.json` for the api); commit that file before deploying from any other machine. The formatter excludes `apps/*/void.lock.json` and `apps/api/targets/develop/void.lock.json` so Void's generated JSON layout can be committed unchanged after deploys. `.void/`, `.cloudflare/`, `.void-wrangler.jsonc` and `dist/` are local state and are Git-ignored. Things to watch for:
 
@@ -324,7 +254,7 @@ API_URL=https://api.fuda.sh ADMIN_TOKEN=… SMOKE_OPERATOR_KEY=… \
   pnpm --filter api smoke:live --ladder bearer,signed,card
 ```
 
-The script runs the supported ladders end to end against the live API. The `card` ladder covers the venue's own public claim flow. An operator signs in with their wallet and publishes a card, and a member claims it off the public page with no admin token. The ladder therefore exercises what a phone in the queue does. Set `SMOKE_OPERATOR_KEY` to a dedicated operator key whose venue is already registered; its ENS name need not be claimed. The script checks this prerequisite before running the selected ladders, creates a card with a unique slug, and leaves that card behind in the venue. It does not acquire an ENS name or fund a wallet. Use `--ladder bearer,signed` when testing without an operator venue. The card ladder is not silently skipped. Fresh issuer registration and card creation for an unclaimed venue are also covered by the API test suite. The Attendance attestation for the Bearer and Signed ladders' ADMIT verdicts appears on the Base Sepolia explorer within a few blocks.
+`smoke:live` (`apps/api/scripts/smoke-live.ts`) runs the supported ladders end to end against the live API. The `card` ladder exercises what a phone in the queue does: an operator signs in with their wallet and publishes a card, and a member claims it off the public page with no admin token. Set `SMOKE_OPERATOR_KEY` to a dedicated operator key whose venue is already registered; its ENS name need not be claimed. The ladder leaves a card with a unique slug behind in that venue. Use `--ladder bearer,signed` when testing without an operator venue. The Attendance attestation for the ADMIT verdicts of the Bearer and Signed ladders appears on the Base Sepolia explorer within a few blocks.
 
 Once ENS is configured, send one known ENSIP-10 request through the deployed resolver or directly to `POST /ens/gateway`. A successful direct response is `{"data":"0x…"}` with `Cache-Control: no-store`. Malformed, unknown, and infrastructure failures use `{"message":"…"}` and are also never cached. The gateway is public, so do not send `ADMIN_TOKEN`.
 
@@ -361,6 +291,8 @@ Use separate live rights for separate flows. A Signed right proves Signed entry,
 - **Google Wallet.** Open `/pass/<uid>` on an Android phone and tap "Add to Google Wallet".
 - **Apple Wallet.** Open `/pass/<uid>/apple.pkpass` on an iPhone.
 - **Camera scan on WebKit.** Safari has no `BarcodeDetector`, so the gate reads with a JS decoder there, and only a real device shows camera permission, rear-camera choice and focus. Open `https://gate.fuda.sh` in Safari on an iPhone and on an iPad, allow the camera, and scan a pass shown (a) on paper or another phone's screen in normal light, (b) on a phone screen in a dim room, and (c) held about 30 cm away. Each scan should reach a verdict within a second or two and the camera light should go out when the verdict appears. Deny the camera once and confirm the paste box appears with a plain message. Repeat on `https://app.fuda.sh/signed` on the iPhone, which uses the same scanner.
+- **Passkey enrollment.** In Dash with a real authenticator, add a passkey: it first confirms an existing credential, then creates the new one. Cancel either prompt and confirm no key appears. Try to delete the last Sensitive recovery-copy holder through both audiences and confirm the deletion is refused. Wallet-only operators still use the separate account registration flow and retain their wallet-owned Issuers.
+- **Sensitive tickets.** Open `/signed?uid=<uid>&venue=<wrong-handle>` and confirm `WRONG_VENUE` without consuming the ticket. Repeat with the correct Handle and confirm the verdict names the actual `@<handle>`, which staff must check. The member can omit the pin before minting a new challenge, and the phone is not a trusted gate. With Wallet integrations enabled, confirm that Sensitive downloads return 404 and that revocation and Card or Issuer edits send no Wallet request or push for the Sensitive ticket. Check that a Standard pass still updates.
 
 ## 11. Reconciliation
 
@@ -377,8 +309,6 @@ The query also includes admissions of offchain rights, which intentionally have 
 
 ## 12. Local development
 
-Dependency resolution waits three days after a package version is published (`minimumReleaseAge: 4320` in `pnpm-workspace.yaml`). The specific versions listed in `minimumReleaseAgeExclude` are exempt.
-
 ```sh
 pnpm install --frozen-lockfile
 # Fresh checkout only; preserve existing local values when updating.
@@ -387,46 +317,21 @@ pnpm migrate:local
 pnpm dev
 ```
 
-Run checks separately:
+`pnpm dev` starts the whole local stack on fixed ports, which the dev scripts in `apps/*/package.json` and each app's `vite.config.ts` set. A single surface starts with `pnpm dev:api`, `pnpm dev:app`, `pnpm dev:gate`, or `pnpm dev:dash`. Every frontend calls the api for its live data, so `pnpm dev:app+api`, `pnpm dev:gate+api`, and `pnpm dev:dash+api` start one frontend together with the api from a single terminal. A bare `dev:app`, `dev:gate`, or `dev:dash` needs `pnpm dev:api` running elsewhere. To avoid a port conflict, stop an existing API before you start a combined command.
 
-```sh
-pnpm check      # format + lint + type check (vp check)
-pnpm typecheck  # types only (vp check --no-fmt --no-lint)
-pnpm test       # workspace tests and API script tests; independent packages are separate
-```
-
-After the initial setup above, start dashboard development from the repository root:
-
-```sh
-pnpm dev:dash+api
-```
-
-Run `pnpm migrate:local` after pulling new database migrations. `dev:dash+api` starts the dashboard at http://localhost:5175 and its local API at http://localhost:8787 together. The example simulates chain state and writes. EOA sign-in works offline; Base Account passkey sign-in uses read-only Base Sepolia RPC verification and requires network access. FakeChain does not simulate the ENS claim, and nothing else in the dashboard needs it. Real acquisition requires the claim bindings documented above. For UI-only work on the claimed state, use the [local fixture](#ui-walkthrough-with-fakechain).
-
-`pnpm dev` starts the whole local stack on the fixed ports below. A single surface starts with `pnpm dev:api`, `pnpm dev:app`, `pnpm dev:gate`, or `pnpm dev:dash`. Every frontend calls the api for its live data, so `pnpm dev:app+api`, `pnpm dev:gate+api`, and `pnpm dev:dash+api` start one frontend together with the api from a single terminal. A bare `dev:app`, `dev:gate`, or `dev:dash` needs `pnpm dev:api` running elsewhere.
-
-To avoid a port conflict, stop an existing API before you start a combined frontend and API command.
+Run `pnpm migrate:local` after pulling new database migrations. The local api simulates chain state and writes. EOA sign-in works offline; Base Account passkey sign-in uses read-only Base Sepolia RPC verification and requires network access. FakeChain does not simulate the ENS claim, and nothing else in the dashboard needs it. Real acquisition requires the claim bindings documented above. For UI-only work on the claimed state, use the [local fixture](#ui-walkthrough-with-fakechain).
 
 For SSH previews, Dash binds explicitly to IPv4 loopback (`127.0.0.1:5175`) so a tunnel targeting that address works even when the host resolves `localhost` to IPv6. In Moshi, select port 5175 from the browser-preview picker and use the URL it opens. The browser sends every api call to `/api` on the preview origin, and the dashboard's own Worker forwards it to the api at `API_BASE_URL` (`http://localhost:8787` in `pnpm --filter dash dev`). Only port 5175 needs forwarding. The dev script also sets `VOID_INSPECTOR_PORT=false`, because the api's Void dev server already holds the inspector port.
-
-In development mode, Dash also displays saved logos from `http://localhost:8787/assets/...` through `/api/assets/...` and keeps the query string, so they load over the preview connection. This logo proxy does not depend on FakeChain or on whether the API reads a local or remote R2 bucket. Other asset URLs (including public R2, CDN and signed URLs) and production builds retain their original URLs.
 
 ### End-to-end tests
 
 `pnpm e2e` runs the browser suite in `packages/e2e` against a real local stack. It runs gate, then dash, then app, and stops at the first surface that fails. `pnpm e2e gate` runs one surface. Flags after `--` go to `e2e run`, for example `pnpm e2e app -- --headed`. The first run downloads Chromium into the Playwright cache.
 
-For each surface, the suite does four things:
-
-1. It deletes the surface's D1 and R2 state under `packages/e2e/.e2e/state/`, builds the api's `e2e` Void target and applies the migrations with `void db migrate`.
-2. It starts the build output with `vp preview` on `127.0.0.1:8797`, in workerd.
-3. It starts the surface's Vite dev server: app on `127.0.0.1:6173`, gate on `6174`, dash on `6175`. These ports sit beside the `pnpm dev` ports, so both can run at once. Starting it is how the suite checks the api is up.
-4. It seeds venues, cards and Rights through the public api routes.
+For each surface, the suite wipes that surface's D1 and R2 state under `packages/e2e/.e2e/state/`, builds the api's `e2e` Void target, applies the migrations, serves the build with `vp preview` in workerd, starts the surface's Vite dev server, and seeds venues, cards and Rights through the public api routes. The ports (`packages/e2e/stack.config.ts`) sit beside the `pnpm dev` ports, so both stacks can run at once.
 
 The `e2e` target is the `local` target with the stack's origins and `USE_FAKE_CHAIN=1`, in its own directory. Local secrets in `apps/api/targets/local/.env` never reach a run, admin routes stay open, and the developer's local D1 under `apps/api/targets/local/.void/` is never touched. Keep `apps/api/targets/e2e/` free of `.env` and `.dev.vars` files, because `vp preview` would read them.
 
-The target also sets `IP_REGISTRIES` to one registry address and `FAKE_AGREEMENT` to `<registry>:<assetId>:<holder>`. The fake chain starts with that one granted ERC-8432 agreement, because a running stack has no other way to grant one. `tests/app/requirement.e2e.ts` holds the key of that holder and uses it to apply, claim and present through the member app's Worker. `FAKE_AGREEMENT` is read only when the fake chain is on.
-
-The dashboard suite also covers connected-app registration, full-page PKCE approval, card creation, readback and revocation from an external browser. Its external client runs on a real ephemeral loopback HTTP origin, so Chromium performs the api’s CORS checks. Operator fixtures authenticate throwaway EOAs through the real API and seed HttpOnly cookies; they do not bypass the API session checks. Two-store tests verify that drafts, issuance counts and Stamp totals reset on switching, that card edits still save, and that an actual second tab cannot cause a stale profile form to overwrite another store. Only the second tab uses DOM evaluation because the E2E SDK exposes one active screen. The main tab uses semantic screen locators.
+The target also sets `IP_REGISTRIES` and `FAKE_AGREEMENT` (`<registry>:<assetId>:<holder>`), so the fake chain starts with one granted ERC-8432 agreement, because a running stack has no other way to grant one. `tests/app/requirement.e2e.ts` holds that holder's key. `FAKE_AGREEMENT` is read only when the fake chain is on.
 
 What the suite does not cover:
 
@@ -444,27 +349,11 @@ For a UI-only walkthrough without an API, start the member app with fictional Wa
 VITE_STORE_PREVIEW=1 pnpm dev:app
 ```
 
-Open `http://localhost:5173/@wassie-coffee`. The app Worker redirects card pages to its configured origin, so use the default port. The page opens the default Membership Card. `/@wassie-coffee/home` shows the store display. The normal Card view and shared Wallet buttons render with sample data. The claim action simulates a pending state and then opens the acquired Card; its `scene=ready` URL survives reload. This preview does not exercise the live controller, issue a Right, use saved member data, or save a Wallet pass. The Wassie Coffee logo is the unchanged image requested from the onboarding mockup, stored under `apps/app/src/venue/preview-assets/` and imported only by the development preview. Production logos continue to come from the API. The acquired Card QR encodes a preview notice rather than a valid admission payload. The store display QR links to a local Card preview. A notice remains visible stating that nothing is issued or saved.
-
-Use the links below the page, or set `scene=landing|ready|choose|closed|error|loading`, `lang=en|ja`, and `theme=light|dark`. The fixture publishes two Cards with Membership as the default; `cards=single` reduces it to one. `default=none|tasting|closed|missing` exercises the default-selection branches. The bare Handle with `?cards=all` or `?scene=choose` always opens the chooser. `/@wassie-coffee/tasting` previews the Ticket; `/@wassie-coffee/membership` opens the Membership directly. Missing slugs keep the venue's recovery link. Card navigation retains the preview language, theme and card-count settings. Device detection uses the same existing user-agent classifier as the app. iPhone and iPad show Apple Wallet, Android shows Google Wallet, and desktop shows the browser action. Those actions open clearly labeled preview notices, not external Wallet services. Use browser device emulation to inspect both mobile badges. `/home` remains a store display on every device. `?card=tasting` selects the second Card initially. Print hides the preview notices and display controls.
-
-The preview is opt-in and development-only. Production builds exclude its entry and fixture even when the variable is set. Restart without `VITE_STORE_PREVIEW` to use the normal app. Do not use preview screenshots as evidence that issuance, scanning, Wallet delivery, Stamps or redemption work end to end.
-
-### Default Card migration
-
-Apply migrations through `0014_issuer_default_card.sql` before deploying the default-Card API. It adds nullable `issuers.default_card_slug`; existing issuers start unset. Use `pnpm migrate:local` for local development and the normal remote migration procedure for production. Deploy the API before the new Dash controls. The member app tolerates an omitted default field from an older API, but the new endpoint requires migration 0014. No default is backfilled automatically. In Dash, open Cards, set the desired default, and verify the bare public Handle opens that Card. Use "Open store display" for iPad or print. Test that its QR links to the selected Card rather than the bare Handle.
+Open `http://localhost:5173/@wassie-coffee`. The app Worker redirects card pages to its configured origin, so use the default port. The preview renders the Card view and the shared Wallet buttons with sample data and simulates the claim. The page links to its variants, and the query parameters (`scene`, `lang`, `theme`, `cards`, `default`, `card`) are in `apps/app/src/venue/StorePreview.tsx`. It does not exercise the live controller, issue a Right, use saved member data, or save a Wallet pass, and its QR codes encode preview notices, not admission payloads. The preview is opt-in and development-only: production builds exclude its entry and fixture even when the variable is set. Do not use preview screenshots as evidence that issuance, scanning, Wallet delivery, Stamps or redemption work end to end.
 
 ### Shared issuer-wallet signature probe
 
-Run the read-only MultiOwnable probe from the repository root:
-
-```sh
-pnpm --filter api probe:venue-wallet
-```
-
-It uses the public Base Sepolia RPC by default. `CHAIN_ID` selects the chain and an exported `BASE_RPC_URL` selects its provider. It does not load any local env file or require any private-key setting. The RPC chain ID must match the selected chain, `84532` by default or `8453` when configured for Base. The probe generates two throwaway EOA owners and an undeployed Coinbase Smart Wallet v1 using fuda's current factory, then checks both owners' dashboard-challenge signatures through the API's actual chain verifier. It also rejects a changed challenge, an unregistered owner's wallet proof, and a raw personal signature. The probe submits no transaction, funds no account, and changes no D1 state. ERC-6492 verification simulates deployment only inside `eth_call`; the probe checks that the wallet remains undeployed afterward.
-
-Success prints the public wallet, factory and owner addresses and six successful checks, and exits zero. A failed assertion or unavailable RPC exits nonzero. The probe allows only `eth_chainId`, `eth_call`, and `eth_getCode`, and records RPC failures even if the signature verifier would fold one into `false`. Any rejected RPC request, including an EVM revert, makes the run inconclusive and nonzero, because these negative fixtures must produce completed validation responses. The probe does not print RPC URLs, keys or signatures. It verifies initial multiple-owner signing. It does not test adding owners to an existing wallet, Base Account popup discovery, passkey or nested-wallet owners, API sessions, or owner removal. See [Shared issuer wallet](specs/pass-types-and-flows.md#issuer-onboarding-and-the-handle-route) for the future co-owner login and session-revocation requirements. The dashboard still has no owner-management UI.
+`pnpm --filter api probe:venue-wallet` runs a read-only MultiOwnable probe against the public Base Sepolia RPC. `CHAIN_ID` selects the chain and an exported `BASE_RPC_URL` its provider. It needs no env file or private key, submits no transaction, funds no account and changes no D1 state. It checks both owners' dashboard-challenge signatures of an undeployed Coinbase Smart Wallet v1, built with fuda's current factory and two throwaway EOA owners, through the API's actual chain verifier, and it rejects a changed challenge, an unregistered owner's wallet proof and a raw personal signature. ERC-6492 verification simulates deployment only inside `eth_call`, and the probe checks that the wallet remains undeployed. Success prints the public wallet, factory and owner addresses and six successful checks. A failed assertion, an unavailable RPC or any rejected RPC request, including an EVM revert, exits nonzero, because the negative fixtures must produce completed validation responses. The probe verifies initial multiple-owner signing only. It does not test adding owners to an existing wallet, Base Account popup discovery, passkey or nested-wallet owners, API sessions, or owner removal. See [Shared issuer wallet](specs/pass-types-and-flows.md#issuer-onboarding-and-the-handle-route) for the future co-owner login and session-revocation requirements. The dashboard still has no owner-management UI.
 
 ### UI walkthrough with FakeChain
 
@@ -486,7 +375,7 @@ The fixture is local display state only. It does not exercise wallet submission,
 
 ### Gate station with a USB QR reader
 
-The gate replaces a verdict with a neutral checking screen as soon as a new pass is scanned. The gate does not check a pass scanned during a check. The checking screen asks staff to scan it again after the result, and the result shown always belongs to the pass that was checked. Checking it silently would hide that verdict while a single-use ticket may already be used. The checking screen also prevents a verdict from showing while the next person is at the reader. Requests time out after 10 seconds and fail closed with "could not check, scan again". Thrown errors do the same. A timeout does not prove the server did not consume a ticket. Green verdicts clear after 5 seconds. Red and yellow clear after 10 seconds to allow more time to read the reason. Tapping a verdict also clears it.
+The gate replaces a verdict with a neutral checking screen as soon as a new pass is scanned, so a verdict never shows while the next person is at the reader. It does not check a pass scanned during a check: the checking screen asks staff to scan it again after the result, and the result shown always belongs to the pass that was checked. Checking it silently would hide that verdict while a single-use ticket may already be used. Requests fail closed with "could not check, scan again" on a timeout or a thrown error, and a timeout does not prove the server did not consume a ticket. Verdicts clear on their own (timings in `apps/gate/src/App.tsx`), and tapping one clears it.
 
 The gate accepts a keyboard-wedge QR reader on any device, with no configuration. The reader types into the page, and the gate reads the payload whether or not a field has focus, so a scan lands while a previous verdict is still displayed. Set the reader's terminator to CR, and set the **host's** hardware-keyboard layout to U.S. The reader sends US-layout keystrokes, and a JIS layout turns the `:` in `fuda:v1:` into `+`, which the gate then reports as "not a fuda pass". A bare uid (`0x…`) contains no `:` and still resolves, but only as a preview. It consumes no slot and logs no Entry.
 
@@ -495,10 +384,6 @@ The gate accepts a keyboard-wedge QR reader on any device, with no configuration
 `gate.fuda.sh/?venue=<handle>` sets the shop this station checks for, for example `?venue=blue-bottle`, and it combines with the other flag as `?camera=off&venue=blue-bottle`. Every shop shares one signing key, so without it a station admits any shop's pass. With it, the header says `checking for @<handle>` and a pass of another shop is a red `WRONG_VENUE — pass of another shop` that does not use up a ticket. Without it the header warns `no venue set: any shop's pass is admitted`. The value is not a secret and not authentication. It keeps honest staff from using a wrong URL. A mistyped handle rejects every pass, which shows at once. Give each shop its own bookmark or home-screen link with the flag set. To check it, open the gate with the flag and scan one pass from that shop (green) and one from another shop (red `WRONG_VENUE`).
 
 ### Venue reception demo
-
-Deploy the api, which applies `0021_connected_app_tracking.sql`, before the dashboard that shows connected-app activity. The Apps page reads `/v1/connected-apps/activity` and reports a load failure without it. Tokens issued before this migration have no recorded code, so replaying their code cannot end them. They age out within 30 days.
-
-Apply migration `0028_stamp_adjustments.sql` before deploying the API that serves `/v1/issuers/me/stamps/*`. It adds an empty ledger table and leaves every card's total unchanged. The member and Pass-list totals read that table, so an API deployed ahead of the migration answers `500` on `GET /v1/stamps/:uid` until it is applied. Deploy the dashboard after the API. To try it, scan a Right that has reached the goal on `/reception`, give the reward, and confirm the count drops by the goal and a saved Google Wallet pass refreshes. Apply migrations through `0016_card_integrations.sql` before deploying the Card integrations API (`/v1/issuers/me/cards/:cardId/integrations`). It adds an empty `card_integrations` table, so every existing Card starts with its integrations off and nothing is backfilled. The public venue lookup `GET /v1/issuers/:handle` reads that table for every venue that publishes a Card, so an API deployed ahead of the migration answers `500 {"error":"internal"}` for those venues. Unknown handles still answer 404 and the health check stays green. Applying the migration repairs the lookup without a redeploy. After deploying, confirm `pnpm --filter api exec sh -c 'cd targets/develop && void db status'` has nothing left to apply and request a venue that has a Card, not only the health check. Deploy the member app first or together with the API. An older member app reads the venue-level badge list and would offer the badge action on every card, where the new API answers 404. Deploy the dashboard after the API, because its Integrations section reads the new endpoint. Apply migrations through `0011_card_stamp_settings.sql` before running the Card-scoped reception API. Use `pnpm migrate:local` for local development. Apply the normal remote migration procedure before deploying the updated API. Migration `0010` adds credit records, request receipts and an optional reception ID on Entry logs. Migration `0011` adds Card Stamp policies and copies each existing venue policy to its existing Cards, preserving enabled state, limits and goals. It preserves all credits and receipts and does not award credits to existing Entries. Newly created Cards default to Stamps disabled. The legacy policy table remains for rollback compatibility, but the new API does not read it. Deploy the API and dashboard together, because settings now use `/v1/issuers/me/cards/:cardId/stamps`, and the old `/v1/issuers/me/stamps` endpoint is removed.
 
 1. Sign in to dash as the demo venue operator. On `/cards`, open the membership Card’s settings and enable Stamps, set the daily limit to `1`, and set the goal to `10`.
 2. Prepare an active Bearer Right issued from that membership Card. A ticket with SINGLE_USE is unsuitable for repeated-admission demos.
@@ -509,37 +394,21 @@ Apply migration `0028_stamp_adjustments.sql` before deploying the API that serve
 
 Changing the daily limit affects subsequent receptions, including the current day. Lowering it does not remove credits. Disabling Stamps preserves totals and still permits valid admissions. Redemption and manual adjustment are in the ledger described under Redemption and adjustment in the pass specification. The demo does not implement per-person deduplication across Rights or a clock override. The read-only summary endpoint and the public gate verification endpoints cannot award Stamps. An authenticated receipt retry returns the original result, not a new admission decision.
 
-Reception records commit before the asynchronous Attendance and Google Wallet effects. Inspect Worker logs for Google sync failures and verify credentials and the saved object's ID. A receipt retry or later reception can attempt display synchronization again without re-awarding an existing receipt's Stamp. A saved Apple Pass has no push-refresh service in this implementation. A new download contains the current snapshot.
+Reception records commit before the asynchronous Attendance and Google Wallet effects. Inspect Worker logs for Google sync failures and verify credentials and the saved object's ID. A receipt retry or later reception can attempt display synchronization again without re-awarding an existing receipt's Stamp. A saved Apple Pass updates through the web service in §5 when it is set up. Otherwise a new download carries the current snapshot.
 
-| Surface      | Path        | Dev                                                                       |
-| ------------ | ----------- | ------------------------------------------------------------------------- |
-| api          | `apps/api`  | `pnpm --filter api dev` — http://localhost:8787 (the `local` Void target) |
-| member app   | `apps/app`  | `pnpm --filter app dev` — http://localhost:5173                           |
-| gate scanner | `apps/gate` | `pnpm --filter gate dev` — http://localhost:5174                          |
-| dashboard    | `apps/dash` | `pnpm --filter dash dev` — http://localhost:5175                          |
+### Frontend dev environment
 
-Each frontend's `dev` script sets what local development needs: `API_BASE_URL=http://localhost:8787` for its Worker, `VOID_INSPECTOR_PORT=false` so it does not collide with the api's dev server on the inspector port, and for the app `VITE_APP_ORIGIN=http://localhost:5173` and `VITE_RP_ID=localhost`. The build bakes in the `VITE_*` names of step 6, so restart the dev server after you change one. A dev server may fail a page's first request with a 500 while Vite re-optimizes a dependency it had not seen. Reload the page. Each `vite.config.ts` pre-bundles the frequent ones.
+Each frontend's `dev` script sets what local development needs: `API_BASE_URL` for its Worker, `VOID_INSPECTOR_PORT=false` so it does not collide with the api's dev server on the inspector port, and for the app `VITE_APP_ORIGIN` and `VITE_RP_ID`. The build bakes in the `VITE_*` names of §6, so restart the dev server after you change one. A dev server may fail a page's first request with a 500 while Vite re-optimizes a dependency it had not seen. Reload the page. Each `vite.config.ts` pre-bundles the frequent ones.
 
-- **`API_BASE_URL`** (all three, Worker var). The dev scripts point it at the local api. Override it in the shell to use another.
 - **`VITE_GRAPH_RIGHTS_ENDPOINT`** (dash, app) is the public Graph endpoint that the on-chain status views read. There is no local substitute; point it at a deployed rights subgraph.
-- **`VITE_APP_ORIGIN`** (app). The dev script sets `http://localhost:5173`. Otherwise the Worker redirects member and card pages to the production origin (`https://app.fuda.sh`). These routes render only on the configured app origin. The deployed app Worker owns `app.fuda.sh`. Apex `/@*` redirects are managed separately at the zone.
-- **`VITE_RP_ID`** (app). The dev script sets `localhost`. The browser refuses the production default (`fuda.sh`), which is not a registrable suffix of the dev host.
+- **`VITE_APP_ORIGIN`** (app). Unless it matches the origin you browse, the Worker redirects member and card pages to the production origin (`https://app.fuda.sh`), because these routes render only on the configured app origin. The deployed app Worker owns `app.fuda.sh`. Apex `/@*` redirects are managed separately at the zone.
+- **`VITE_RP_ID`** (app). The browser refuses the production default (`fuda.sh`), which is not a registrable suffix of the dev host, so the dev script sets `localhost`.
 
 See `apps/api/README.md` for the api side: `USE_FAKE_CHAIN=1` (set it in `apps/api/targets/local/.env` to run without a signer), `apps/api/.env.example`, and the deterministic `local` block in `apps/api/targets.jsonc`. Void reads only `targets/local/.env`. It ignores `.dev.vars`, and it refuses to build while a `.env.example` sits beside it. That refusal is why the example lives one level up. Local D1 state under `apps/api/targets/local/.void/` persists across restarts. Wipe it if the fake chain's state (schemas, delegation, seeded rows) changes shape. The workerd test pool reads neither file. `vp test` runs on the `develop` vars, and `apps/api/test/env.ts` strips every optional binding back out.
 
 ## 13. Rate-limit state
 
-Five routes use the fixed hourly D1 counter and require `CF-Connecting-IP`:
-
-| Route                                  | Requests per IP per hour |
-| -------------------------------------- | ------------------------ |
-| `POST /v1/issuers/:handle/:slug/issue` | 20                       |
-| `POST /v1/ens/paymaster`               | 60                       |
-| `POST /ens/gateway`                    | 120                      |
-| `POST /v1/oauth/token`                 | 120                      |
-| `POST /v1/oauth/revoke`                | 120                      |
-
-The counter is keyed by IP and hour, not by route. Requests across these routes share a count, and each route applies its own threshold. Rejected requests also increment it. The gate routes (`/verify`, `/challenge`, `/verify-signed`) and the admin routes (`/issue`, `/revoke`, `/members`) are never budgeted.
+Routes that wrap a handler in `rateLimit({ budget })` share one fixed hourly D1 counter per client IP and require `CF-Connecting-IP`. Each budget is set at its call site in `apps/api/src/handlers/`, and `apps/api/src/middleware/rate-limit.ts` holds the default. The counter is keyed by IP and hour, not by route, so requests across these routes share a count, and each route applies its own threshold. Rejected requests also increment it. MCP tools spend separate named budgets (`spendBudget`, `apps/api/src/mcp/tools.ts`). The gate routes (`/verify`, `/challenge`, `/verify-signed`) and the admin routes (`/issue`, `/revoke`, `/members`) are never budgeted.
 
 ## 14. Passkeys
 
@@ -549,20 +418,11 @@ To drive sign-in locally without a device, use Chromium's virtual authenticator 
 
 A cold dashboard render can lose its shared context if Vite discovers a dependency and reloads the Worker during that render. Keep dependencies reached through workspace packages in `optimizeDeps.include` using package roots, for example `@fuda/libs > @simplewebauthn/browser`. A subpath such as `@fuda/libs/auth` does not resolve as the parent package here. Include `jsqr` through `@fuda/ui` as well. To check a change, clear the dashboard's `node_modules/.vite` cache, restart, and request `/profile` directly with an operator cookie before navigating there. Check the terminal for unresolved prebundle entries or optimization during that request.
 
-**Sensitive use.** Enrollment outcomes are only counts, in `member_secret_outcomes`. To see how many members a passkey provider without PRF is stopping, run `void db execute "SELECT outcome, total FROM member_secret_outcomes"`, with `--remote` from the target's directory. Many `no_prf` is the signal for the fallback in [Identity and addresses](specs/pass-types-and-flows.md#sensitive-use). A member who has lost every passkey holding a copy cannot be helped from the database, because it holds only ciphertext. The Issuer revokes the pass and the member claims a new one. Start over requires a fresh assertion from an existing account passkey. It clears recovery data, not old passes. Another device with the old keys can still enter until revocation. With no account passkey left, the member creates a new account. Recovery writes require the member-secret-derived write token, whose hash is enrolled with the first copy. Never replace ciphertext or reset recovery on the strength of a session alone. Migration `0026_sensitive_use.sql` includes this hash column and the new challenge purposes, so apply it with the API release before the app. Check both language warnings, credential-free claim, challenge and presentation requests, passkey-confirmed reset, and two failed concurrent vault writes recovering both entries. The existing self-serve IP budget also applies to Sensitive claims. Sensitive claims require the same Turnstile check as Standard and Identified claims when `TURNSTILE_SECRET_KEY` is set. Set the API secret and the frontend site key together. Claims continue to omit account credentials.
-
-Migration `0026_sensitive_use.sql` moves `cards.identity` to a new column to widen its CHECK, and keeps each Card's value.
+**Sensitive use.** Enrollment outcomes are only counts, in `member_secret_outcomes`. To see how many members a passkey provider without PRF is stopping, run `void db execute "SELECT outcome, total FROM member_secret_outcomes"`, with `--remote` from the target's directory. Many `no_prf` is the signal for the fallback in [Identity and addresses](specs/pass-types-and-flows.md#sensitive-use). A member who has lost every passkey holding a copy cannot be helped from the database, because it holds only ciphertext. The Issuer revokes the pass and the member claims a new one. Start over requires a fresh assertion from an existing account passkey. It clears recovery data, not old passes. Another device with the old keys can still enter until revocation. With no account passkey left, the member creates a new account. Recovery writes require the member-secret-derived write token, whose hash is enrolled with the first copy. Never replace ciphertext or reset recovery on the strength of a session alone. Apply migration 0026 (§19) with the API release before the app. Check both language warnings, credential-free claim, challenge and presentation requests, passkey-confirmed reset, and two failed concurrent vault writes recovering both entries. The existing self-serve IP budget also applies to Sensitive claims. Sensitive claims require the same Turnstile check as Standard and Identified claims when `TURNSTILE_SECRET_KEY` is set. Set the API secret and the frontend site key together. Claims continue to omit account credentials.
 
 ## 15. Offchain jobs
 
-Four jobs in `apps/api/crons/` run on every api target:
-
-| Job                    | Cron, UTC      | Purpose                                                    |
-| ---------------------- | -------------- | ---------------------------------------------------------- |
-| `offchain-roots`       | `0 * * * *`    | Timestamp new offchain roots                               |
-| `offchain-revocations` | `*/15 * * * *` | Retry failed offchain revocations                          |
-| `sensitive-entry-logs` | `0 3 * * *`    | Delete Sensitive scan logs and receipts older than 30 days |
-| `expired-auth-rows`    | `0 4 * * *`    | Delete expired auth rows and unreferenced logos            |
+Four jobs in `apps/api/crons/` run on every api target, and each file exports its schedule as `cron`. `offchain-roots` timestamps new offchain roots, `offchain-revocations` retries failed offchain revocations, `sensitive-entry-logs` deletes Sensitive scan logs and receipts past retention, and `expired-auth-rows` deletes expired auth rows and unreferenced logos.
 
 Each target links the directory the way it links `routes`. The first deploy that includes them adds a `scheduled` handler and cron triggers to the Worker; confirm both on the Worker's Triggers page in Cloudflare. Crons make Void republish every trigger, so each target must declare `routes`, `workers_dev` and `preview_urls` in `targets.jsonc`, matching what Cloudflare has, or the deploy stops with "dashboard-managed routes or visibility". The migrations run before that check, so a stopped deploy can leave them applied. The widened verdict columns remain readable by the previous api version.
 
@@ -584,13 +444,9 @@ SELECT o.uid FROM offchain_attestations o JOIN members m ON m.attestation_uid = 
 WHERE m.status = 'revoked' AND o.revoke_tx IS NULL;
 ```
 
-Sensitive retention uses the named constant `SENSITIVE_ENTRY_RETENTION_SECONDS` in `apps/api/src/passes/entry-log-retention.ts`. The initial policy is 30 days for all Sensitive Cards, rather than a per-Card setting. Review this period with the adopting organization. An employee badge may need a longer audit period. Change this constant and redeploy to change the policy.
+Sensitive scan logs are kept for the constant `SENSITIVE_ENTRY_RETENTION_SECONDS` in `apps/api/src/passes/entry-log-retention.ts`, 30 days for all Sensitive Cards rather than a per-Card setting. Review this period with the adopting organization, because an employee badge may need a longer audit period, and change the constant and redeploy to change the policy. The job deletes receipts before their logs in the same D1 transaction. It leaves Stamp-referenced entries untouched, because Sensitive Cards cannot award Stamps, and never deletes a Sensitive log's single-use Slot, whose `consumed_at` is zero. Rows beyond a run's batch and time limits wait for the next run. The job also clears old Sensitive challenges when no later mint occurs.
 
-The job deletes receipts before their logs in the same D1 transaction. It leaves Stamp-referenced entries untouched; Sensitive Cards cannot award Stamps. Each batch removes at most 80 logs and 80 stale Sensitive challenges, with two bound parameters per statement. A run starts at most ten batches and stops starting batches after 20 seconds. Remaining rows wait for the next run. Deleting a Sensitive log never deletes its single-use Slot, whose `consumed_at` is zero. Challenges normally expire on the next mint. This job also clears old Sensitive challenges when no later mint occurs.
-
-Migration `0032_sensitive_entry_retention.sql` makes verdict columns nullable without changing entry ids or their foreign keys and adds an index on UID and time. Apply it after `0031_remove_stealth.sql` and before deploying the api.
-
-After deploying, confirm the `0 3 * * *` trigger on the Worker's Triggers page and observe a scheduled run. Check the oldest remaining Sensitive entry and the pending row count below. With more than 800 expired rows, expect the backlog to drain over successive runs. Failed runs leave rows for retry. Counts on the dashboard must still show issued Rights, with consumed single-use Rights still consumed. Local Worker tests cannot establish this deployed scheduling check.
+After deploying, confirm the `0 3 * * *` trigger on the Worker's Triggers page and observe a scheduled run. Check the oldest remaining Sensitive entry and the pending row count below. A large backlog drains over successive runs, and failed runs leave rows for retry. Counts on the dashboard must still show issued Rights, with consumed single-use Rights still consumed. Local Worker tests cannot establish this deployed scheduling check.
 
 ```sql
 SELECT COUNT(*) AS expired, MIN(e.at) AS oldest
@@ -602,11 +458,7 @@ WHERE c.identity = 'sensitive' AND e.at < unixepoch() - 30 * 86400;
 PRAGMA foreign_key_check;
 ```
 
-The daily `expired-auth-rows` job removes passkey challenges at 300 seconds, sessions at `expires_at`, and rate-limit windows after 3600 seconds. It removes OAuth tokens only after expiry or revocation is at least 24 hours old. Each statement deletes at most 80 rows and binds two parameters. A run starts at most ten batches and stops starting batches after 20 seconds. Backlogs remain for the next run. The same job reclaims expired logo uploads and replaced logo objects that no issuer references. Its logo sweep claims at most 80 rows per batch, with two bound parameters, before deleting objects from R2. A failed R2 deletion retains the row for retry. The logo sweep has its own ten-batch and 20-second limits. OAuth codes already expire on mint. Apple pass updates remain because registered devices have no sync deadline and the rows supply current update tags and Last-Modified times.
-
-Migration `0034_expired_auth_rows.sql` adds indexes for all five retention predicates. Apply it with `void db migrate` before deploying the api. Confirm the `0 4 * * *` trigger and observe a scheduled run after deployment.
-
-Migration `0035_oauth_code_replay.sql` adds a nullable replay marker to `oauth_codes`, and the previous api ignores it. Some Rights were revoked before revocation released their Card places and Badges. Migration `0036_release_revoked_rights.sql` returns those Rights' Card places and deletes the Badges they still hold. Apply both with `void db migrate` immediately before deploying the api that releases on revoke. A Right revoked by the older api after `0036` and before that deploy keeps its place and Badge. A Right revoked by the newer api before `0036` would be released twice, though the count never falls below zero.
+The daily `expired-auth-rows` job's retention windows are in `apps/api/src/auth/expired-rows.ts`. It removes OAuth tokens only after expiry or revocation is at least 24 hours old. Apple pass-update registrations are never swept, because registered devices have no sync deadline and the rows supply current update tags and Last-Modified times. A failed R2 deletion keeps the logo row for retry. After deploying, confirm the `0 4 * * *` trigger and observe a scheduled run.
 
 To run a job locally, start the api and use the `curl` command with the `x-void-dev-trigger` token that Void prints, setting `cron` to the job's expression. Local schedules never fire on their own.
 
@@ -633,17 +485,9 @@ The owner must verify RPC chain ids, deployed bytecode and EAS version, Safe aut
 
 Today's `develop` target in `apps/api/targets.jsonc` is the Base Sepolia deployment that owns `api.fuda.sh` and its sibling hostnames. At release it keeps the Sepolia chain and becomes the internal **develop** environment (branch `develop`), while the `production` target takes mainnet and the apex hostnames.
 
-Nothing is migrated. A Sepolia Entitlement is meaningless on mainnet, so production starts with an empty database and an empty bucket, and every member re-claims. Because nothing migrates, each environment owns its own resources rather than sharing them:
+Nothing is migrated. A Sepolia Entitlement is meaningless on mainnet, so production starts with an empty database and an empty bucket, and every member re-claims. Because nothing migrates, each environment owns its own resources rather than sharing them (names are in `apps/api/targets.jsonc`). Develop keeps its existing D1 database `fuda-beta` under that name, because D1 has no rename and `database_id` is what binds. Production gets a new D1 database `fuda`, a new R2 bucket `fuda-media` and its own Worker, `fuda-api-production` (or rename it in its target block). Develop's hostnames become `*.dev.fuda.sh` after the cutover, and production takes `*.fuda.sh`.
 
-| Resource | Develop (Sepolia) | Production (mainnet) |
-| --- | --- | --- |
-| D1 | `fuda-beta`, the existing database, kept under its name because D1 has no rename and `database_id` is what binds | `fuda`, created at cutover |
-| R2 | `fuda-media-dev` | `fuda-media` |
-| Worker | `fuda-api` | `fuda-api-production`, or rename in its target block |
-| Hostnames | `*.dev.fuda.sh` after the cutover | `*.fuda.sh` |
-| Chain id | `84532` | `8453` |
-
-EAS and the SchemaRegistry are OP-stack predeploys at the same addresses on both networks, so `EAS_ADDRESS` does not change. Their versions differ, though. `EAS_VERSION` is `1.4.1-beta.3` on Base Sepolia and `1.0.1` on Base mainnet, and offchain signatures commit to it. Read `version()` on the contract before deploying. The ERC-5564 Announcer is a separate deployment. Confirm the mainnet address before reusing the Sepolia one, and do not assume the singleton is at the same place.
+EAS and the SchemaRegistry are OP-stack predeploys at the same addresses on both networks, so `EAS_ADDRESS` does not change. Their versions differ, though. `EAS_VERSION` is `1.4.1-beta.3` on Base Sepolia and `1.0.1` on Base mainnet, and offchain signatures commit to it. Read `version()` on the contract before deploying.
 
 The `production` target deliberately carries `routes: []`. Adding a custom domain there before the Sepolia deployment has moved off it would take a live hostname away from the running beta, so the order matters:
 
@@ -672,49 +516,85 @@ Three kinds of state do not roll back with the code, and each needs its own trea
 
 ## 19. Migration notes
 
-Each note records the deploy order one migration needed against a database that already held data. A database created from scratch applies every migration in order and needs none of them.
+Each note records the deploy order one migration needed against a database that already held data. A database created from scratch applies every migration in order and needs none of them. Use `pnpm migrate:local` for local development and `pnpm --filter api migrate:remote` for the deployed database.
 
-### Card description migration
+### Session audience (0009)
 
-Apply `0012_card_description.sql` before deploying the updated Card API and frontends. It joins existing nonempty Perk and Reward text with a newline into `cards.description`, then drops the old columns. Card identities and related records are preserved. Deploy the API, dashboard and member app together, because Card requests and responses now use `description` instead of `perk` and `reward`. Use `pnpm migrate:local` for local development and the usual remote migration procedure for deployment. Retain a database backup before migration. Reverting to the previous API requires restoring the old schema, not only rolling back Worker code.
+Apply `0009_session_audience.sql` before deploying the member-login API. It adds an audience, member or operator, to existing session storage and keeps old operator sessions. Member login uses the same API and signature-verification chain configuration as dashboard login, and needs no new Worker, domain or member database.
 
-### Connected apps migration
+### Card-scoped Stamps (0010, 0011)
 
-Apply `0017_connected_apps.sql` before deploying the api and dashboard that carry connected apps ([Connected apps](./specs/connected-apps.md)). It only adds tables (`connected_apps`, `connected_app_redirects`, `oauth_codes`, `oauth_tokens`), so older api code keeps running against it. No binding or secret is new. Approval reuses the operator session, and the consent page is the dashboard's `/oauth/authorize`. After deployment, smoke-check one app end to end. Register it on `dash.fuda.sh/apps`, approve it, exchange the code, and call `POST /v1/connect/cards`. Then revoke the approval and confirm the next call answers `401`.
+Apply migrations through `0011_card_stamp_settings.sql` before running the Card-scoped reception API. `0010` adds credit records, request receipts and an optional reception ID on Entry logs. `0011` adds Card Stamp policies and copies each existing venue policy to its existing Cards, preserving enabled state, limits and goals. It preserves all credits and receipts and awards no credits to existing Entries. Newly created Cards default to Stamps disabled. The legacy policy table remains for rollback compatibility, but the new API does not read it. Deploy the API and dashboard together, because settings now use `/v1/issuers/me/cards/:cardId/stamps` and the old `/v1/issuers/me/stamps` endpoint is removed.
 
-### MCP server migration
+### Card description (0012)
 
-`0019_oauth_resource.sql` adds a nullable `resource` to `oauth_codes` and `oauth_tokens`. Existing tokens stay connected-app tokens and keep working on `/v1/connect/*`. Apply it before deploying the api. `DASH_BASE_URL` is a plain `vars` entry in every target. The MCP metadata names the consent page from it.
+Apply `0012_card_description.sql` before deploying the updated Card API and frontends. It joins existing nonempty Perk and Reward text with a newline into `cards.description`, then drops the old columns. Card identities and related records are preserved. Deploy the API, dashboard and member app together, because Card requests and responses now use `description` instead of `perk` and `reward`. Retain a database backup before migration. Reverting to the previous API requires restoring the old schema, not only rolling back Worker code.
 
-### Card capacity and source migration
+### Issuer Pass management (0013)
 
-`0020_card_capacity_and_source.sql` adds `capacity` and `reserved` to `cards` and `source` to `members`, and fills `reserved` from the passes each card has issued. Apply it before deploying the api. From then on, `reserved` counts self-serve claims, so older api code running after this migration would leave the count behind. Deploy straight after migrating.
-
-### Card Attendance migration
-
-Apply `0029_card_attendance.sql` before deploying the api. It adds `cards.attendance` and turns it on for every existing on-chain ticket; every other card, memberships included, starts off. Until the column exists the new api cannot read it, so it logs a warning and writes no Attendance for an on-chain scan. Admissions still succeed. Deploy the api right after migrating, because older api code keeps writing an Attendance for every on-chain scan and ignores the setting. After deploying, scan an on-chain ticket and an on-chain membership on Base Sepolia. The ticket's entry gets an Attendance attestation within a few blocks (`entry_log.attendance_uid` is set). The membership's entry does not.
-
-### Several issuers per account migration
-
-Apply `0018_issuers_per_account.sql` before deploying the api and dashboard that let one account own several issuers ([Several issuers per account](./specs/pass-types-and-flows.md#issuer-onboarding-and-the-handle-route)). It rebuilds `issuers` without the unique `operator_address`, and copies every row and column through a side table inside the migration's transaction. Card, stamp, reception, code and token rows keep their issuer ids. Take a D1 backup first (`cf d1 time-travel get-bookmark <database-id>` records the restore point), and confirm afterwards that `SELECT count(*) FROM issuers` is unchanged and `PRAGMA foreign_key_check` returns nothing. Older api code still runs against the rebuilt table. However, it answers `issuer_exists` instead of creating a second issuer, and its sign-in picks an arbitrary one of an address's issuers. Deploy the api right after the migration.
-
-### Issuer Pass management migration
-
-Apply `0013_member_issuance_metadata.sql` before deploying the Card management and Pass-list API. Use `pnpm migrate:local` for development and the normal remote migration procedure for deployment. Deploy the matching dashboard with the API routes for Card editing and issuer Pass queries.
-
-The migration adds nullable issuance-time `valid_from`, `valid_until`, and `usage_model` fields to members, plus issuer lookup indexes. New issuance records all three values. Existing rows deliberately remain NULL because the current Card template cannot reconstruct historical entitlement settings. They appear as unconfirmed and are excluded from active counts. No backfill or reissuance is required. Never backfill these fields from current Card settings.
+Apply `0013_member_issuance_metadata.sql` before deploying the Card management and Pass-list API, and deploy the matching dashboard with it. The migration adds nullable issuance-time `valid_from`, `valid_until`, and `usage_model` fields to members, plus issuer lookup indexes. New issuance records all three values. Existing rows deliberately remain NULL, because the current Card template cannot reconstruct historical entitlement settings. They appear as unconfirmed and are excluded from active counts. No backfill or reissuance is required, and these fields must never be backfilled from current Card settings.
 
 The migration is additive. Older API code can still run, but any issuance it writes lacks these snapshots and will appear unconfirmed after upgrading again. Card edits preserve existing issuance snapshots. Smoke-check an owner Card GET and PUT, a foreign Card 404, the paginated Pass list, Membership Stamp saving, and Ticket Stamp rejection after deployment.
 
+### Default Card (0014)
+
+Apply `0014_issuer_default_card.sql` before deploying the default-Card API. It adds nullable `issuers.default_card_slug`. Existing issuers start unset and no default is backfilled. Deploy the API before the new Dash controls. The member app tolerates an omitted default field from an older API, but the new endpoint requires the migration. In Dash, open Cards, set the desired default, and verify the bare public Handle opens that Card. Use "Open store display" for iPad or print, and test that its QR links to the selected Card rather than the bare Handle.
+
+### Card integrations (0016)
+
+Apply `0016_card_integrations.sql` before deploying the Card integrations API (`/v1/issuers/me/cards/:cardId/integrations`). It adds an empty `card_integrations` table, so every existing Card starts with its integrations off and nothing is backfilled. The public venue lookup `GET /v1/issuers/:handle` reads that table for every venue that publishes a Card, so an API deployed ahead of the migration answers `500 {"error":"internal"}` for those venues. Unknown handles still answer 404 and the health check stays green. Applying the migration repairs the lookup without a redeploy. After deploying, confirm `pnpm --filter api exec sh -c 'cd targets/develop && void db status'` has nothing left to apply and request a venue that has a Card, not only the health check. Deploy the member app first or together with the API, because an older member app reads the venue-level badge list and would offer the badge action on every card, where the new API answers 404. Deploy the dashboard after the API, because its Integrations section reads the new endpoint.
+
+### Connected apps (0017)
+
+Apply `0017_connected_apps.sql` before deploying the api and dashboard that carry connected apps ([Connected apps](./specs/connected-apps.md)). It only adds tables (`connected_apps`, `connected_app_redirects`, `oauth_codes`, `oauth_tokens`), so older api code keeps running against it. No binding or secret is new. Approval reuses the operator session, and the consent page is the dashboard's `/oauth/authorize`. After deployment, smoke-check one app end to end. Register it on `dash.fuda.sh/apps`, approve it, exchange the code, and call `POST /v1/connect/cards`. Then revoke the approval and confirm the next call answers `401`.
+
+### Several issuers per account (0018)
+
+Apply `0018_issuers_per_account.sql` before deploying the api and dashboard that let one account own several issuers ([Several issuers per account](./specs/pass-types-and-flows.md#issuer-onboarding-and-the-handle-route)). It rebuilds `issuers` without the unique `operator_address`, and copies every row and column through a side table inside the migration's transaction. Card, stamp, reception, code and token rows keep their issuer ids. Take a D1 backup first (`cf d1 time-travel get-bookmark <database-id>` records the restore point), and confirm afterwards that `SELECT count(*) FROM issuers` is unchanged and `PRAGMA foreign_key_check` returns nothing. Older api code still runs against the rebuilt table. However, it answers `issuer_exists` instead of creating a second issuer, and its sign-in picks an arbitrary one of an address's issuers. Deploy the api right after the migration.
+
+### MCP server (0019)
+
+`0019_oauth_resource.sql` adds a nullable `resource` to `oauth_codes` and `oauth_tokens`. Existing tokens stay connected-app tokens and keep working on `/v1/connect/*`. Apply it before deploying the api. `DASH_BASE_URL` is a plain `vars` entry in every target, and the MCP metadata names the consent page from it.
+
+### Card capacity and source (0020)
+
+`0020_card_capacity_and_source.sql` adds `capacity` and `reserved` to `cards` and `source` to `members`, and fills `reserved` from the passes each card has issued. Apply it before deploying the api. From then on, `reserved` counts self-serve claims, so older api code running after this migration would leave the count behind. Deploy straight after migrating.
+
+### Connected-app tracking (0021)
+
+Deploy the api, which applies `0021_connected_app_tracking.sql`, before the dashboard that shows connected-app activity. The Apps page reads `/v1/connected-apps/activity` and reports a load failure without it. Tokens issued before this migration have no recorded code, so replaying their code cannot end them. They age out within 30 days.
+
+### Sensitive use (0026)
+
+Apply `0026_sensitive_use.sql` with the API release, before the app. It adds the recovery write-token hash column and the new challenge purposes, and moves `cards.identity` to a new column to widen its CHECK, keeping each Card's value.
+
+### Stamp adjustments (0028)
+
+Apply `0028_stamp_adjustments.sql` before deploying the API that serves `/v1/issuers/me/stamps/*`. It adds an empty ledger table and leaves every card's total unchanged. The member and Pass-list totals read that table, so an API deployed ahead of the migration answers `500` on `GET /v1/stamps/:uid` until it is applied. Deploy the dashboard after the API. To try it, scan a Right that has reached the goal on `/reception`, give the reward, and confirm the count drops by the goal and a saved Google Wallet pass refreshes.
+
+### Card Attendance (0029)
+
+Apply `0029_card_attendance.sql` before deploying the api. It adds `cards.attendance` and turns it on for every existing on-chain ticket; every other card, memberships included, starts off. Until the column exists the new api cannot read it, so it logs a warning and writes no Attendance for an on-chain scan. Admissions still succeed. Deploy the api right after migrating, because older api code keeps writing an Attendance for every on-chain scan and ignores the setting. After deploying, scan an on-chain ticket and an on-chain membership on Base Sepolia. The ticket's entry gets an Attendance attestation within a few blocks (`entry_log.attendance_uid` is set). The membership's entry does not.
+
+### Sensitive scan-log retention (0032)
+
+Apply `0032_sensitive_entry_retention.sql` after `0031_remove_stealth.sql` and before deploying the api. It makes verdict columns nullable without changing entry ids or their foreign keys and adds an index on UID and time. The widened verdict columns remain readable by the previous api version.
+
+### Signed venue (0033)
+
+Apply `0033_signed_venue.sql`, which adds the nullable challenge venue, before deploying the signed venue flow. Deploy matching API and member-app builds so scoped challenges sign the same message. No user data migration is required.
+
+### Expired auth rows (0034)
+
+Apply `0034_expired_auth_rows.sql`, which adds indexes for all five retention predicates, with `void db migrate` before deploying the api.
+
+### OAuth code replay and revoked Rights (0035, 0036)
+
+`0035_oauth_code_replay.sql` adds a nullable replay marker to `oauth_codes`, and the previous api ignores it. Some Rights were revoked before revocation released their Card places and Badges. `0036_release_revoked_rights.sql` returns those Rights' Card places and deletes the Badges they still hold. Apply both with `void db migrate` immediately before deploying the api that releases on revoke. A Right revoked by the older api after `0036` and before that deploy keeps its place and Badge. A Right revoked by the newer api before `0036` would be released twice, though the count never falls below zero.
+
 ## 20. Pull request checks and repository maintenance
 
-`.github/workflows/ci.yml` runs on every pull request and supports manual full runs with `workflow_dispatch`. It never deploys or uses chain-write credentials. The fixed `CI` job reports the overall result, including when individual lanes have no affected packages. Requiring PRs and `CI` on `main` is deferred until after the hackathon. This workflow does not impose a Ruleset. A dependency-free `plan` job selects the lanes, then checks and tests run in parallel without waiting for each other.
-
-Formatting runs across the repository. Lint and type checking receive the affected workspace directories; type analysis may also read their imports. Tests run for changed packages and their transitive consumers. Selection reads dependency declarations from both the base and the proposed trees, so a removal does not hide an affected consumer. API checks include operational script tests, frontend checks include builds, and ENS contract checks include Solidity tests.
-
-Changes to root dependencies, lockfiles, common configuration, CI implementation, or unrecognized build inputs trigger all lanes. Markdown and files under documentation, agent-instruction and `.archive/` directories do not select runtime tests. Subgraph changes and `apps/api/targets.jsonc` select manifest generation, codegen, build, and Matchstick tests. Shared Subgraph payload fixtures also select the API wire-compatibility tests. Full checks also install the independent Subgraph dependencies, which its script type configuration requires. The Subgraph installation explicitly uses the same three-day release-age policy as the root workspace.
-
-On pull requests, the `fallow` job runs `fallow audit` against the base commit and fails only on findings the pull request introduces, so existing findings do not block it. `.fallowrc.json` lists Void's file-routed entry points, which Fallow does not detect, and leaves out the independently built Subgraph project. Run `pnpm fallow:audit` to reproduce the job against `origin/main`, or `pnpm fallow` to see every existing finding.
+`.github/workflows/ci.yml` runs on every pull request, and `workflow_dispatch` runs every lane. It never deploys or uses chain-write credentials. `.github/scripts/ci.py` selects the lanes, reading dependency declarations from both the base and the proposed tree so a removal does not hide an affected consumer. The `fallow` job fails only on findings the pull request introduces. `.fallowrc.json` lists Void's file-routed entry points, which Fallow does not detect, and leaves out the independently built Subgraph project. Run `pnpm fallow:audit` to reproduce the job against `origin/main`, or `pnpm fallow` to see every existing finding.
 
 Reproduce selection and checks from the repository root. For a full or Subgraph check, first install its dependencies with `pnpm --ignore-workspace --dir packages/subgraphs/rights install --frozen-lockfile --config.minimumReleaseAge=4320`:
 
@@ -731,11 +611,9 @@ Action dependencies are locked in `.github/workflows/actions.lock`, which pins e
 
 The repository's `Require lockfile` Actions policy is active for `.github/workflows/*`, so a workflow without a lockfile entry does not run, including on a branch that predates the lockfile until it takes in `main`. The path condition leaves Dependabot's dynamic workflow out of the target. Manage the policy under **Settings → Actions → Policies**. The REST API can read it, but rejected `require_lockfile` when creating a policy. Set the enforcement status to **Disabled** to lift it during an incident.
 
-Dependabot checks GitHub Actions weekly, with a three-day cooldown and grouped updates. Its pull requests update the matching lockfile entries for `uses:` lines in onboarded workflows. A bump inside `.github/actions/setup/action.yml` may still need `gh actions-lock` rerun before the `lockfile` job passes. Dependabot also checks the root pnpm workspace weekly. It uses two npm groups for minor and patch updates, one for development and one for production dependencies, and separate pull requests for major updates. The same three-day cooldown applies, matching `minimumReleaseAge: 4320`. [pnpm 11 support was announced on 2026-10-20](https://github.blog/changelog/2026-10-20-dependabot-now-supports-npm-12-pnpm-11-and-12-and-bun-1-4/). The independent Subgraph remains manual. The npm group excludes `vite-plus`, `@voidzero-dev/*`, `oxlint`, `oxfmt`, `vitest`, and `ultracite`, and `@types/node` major updates wait for a Node major upgrade. Upgrade Vite+, its core alias, the lint and format overrides, Vitest, and Ultracite together following the alignment comments in `pnpm-workspace.yaml`, then verify with `pnpm check` and `pnpm test`. Dependency update PRs remain subject to CI. The `Dependabot auto-merge` workflow enables auto-merge only when every update in a PR is a direct development dependency at a minor or patch version, because a runtime minor update can still change behavior. GitHub then merges with a merge commit after the required `CI` check passes. Production dependencies, major updates and GitHub Actions updates wait for a person. A merge made by the workflow token does not start the `push` run of CI on `main`, so the PR's own CI run is the only check on that change. Dispatch CI on `main` when you need a fresh result. The `main` ruleset requires the `CI` check and allows only merge commits, and **Allow auto-merge** is on under **Settings → General**. Turn auto-merge off there to stop every pending automatic merge.
+Dependabot is configured in `.github/dependabot.yml`. The independent Subgraph remains manual, and the packages that file ignores must be upgraded together with the overrides in `pnpm-workspace.yaml`, following its alignment comments. A Dependabot bump inside `.github/actions/setup/action.yml` may still need `gh actions-lock` rerun before the `lockfile` job passes. The `Dependabot auto-merge` workflow enables auto-merge only when every update in a PR is a direct development dependency at a minor or patch version, because a runtime minor update can still change behavior. GitHub then merges with a merge commit after the required `CI` check passes. Production dependencies, major updates and GitHub Actions updates wait for a person. A merge made by the workflow token does not start the `push` run of CI on `main`, so the PR's own CI run is the only check on that change. Dispatch CI on `main` when you need a fresh result. The `main` ruleset requires the `CI` check and allows only merge commits, and **Allow auto-merge** is on under **Settings → General**. Turn auto-merge off there to stop every pending automatic merge.
 
 The `zizmor` job checks Actions configuration on every CI event. `.github/zizmor.yml` scopes exceptions to the setup action, whose dependencies `actions.lock` pins, and the intentional three-day Dependabot cooldown. Reproduce it with `uvx zizmor --offline --no-progress .github`.
-
-The `dependency-review` job runs only on pull requests and blocks high or critical vulnerabilities introduced by the dependency diff. Existing dependency alerts do not block this check.
 
 Enable **CodeQL default setup** and **Private vulnerability reporting** under **Settings → Code security**. CodeQL default setup manages its own analysis without a custom workflow. [SECURITY.md](../SECURITY.md) directs reporters to GitHub's private advisory form instead of public issues.
 

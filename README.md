@@ -85,32 +85,9 @@ The principle behind that split is **decentralized at the core, hosted rails onl
 
 ## What's in the box
 
-```text
-.
-├── apps
-│   ├── api              issuance, gate verification, passes (Workers + D1)
-│   ├── app              Preact member app — /@handle, /signed, /rights
-│   ├── dash             operator dashboard — issue, revoke, members, card designer
-│   └── gate             Preact scanner — camera QR → verdict screen
-├── packages
-│   ├── sdk              shared types, validators, qrSvg
-│   ├── libs             shared query, wallet, and authentication integrations
-│   ├── pass             Apple .pkpass and Google Wallet save-link builders
-│   ├── ui               shared Preact components, helpers, and page tooling
-│   ├── styles           shared base CSS
-│   ├── i18n             shared message catalogue
-│   ├── chains           chain ids, RPC defaults and EAS addresses
-│   ├── e2e              browser tests against the built Workers
-│   ├── ens-contracts    ENS resolver contracts and naming scripts
-│   └── subgraphs/rights the Base query lane the apps read status from
-├── .archive             retired code kept for reference, such as the Substreams packages
-├── skills               agent skills to install, such as MCP setup
-└── docs                 architecture, specs, ADRs, runbook
-```
+The deployable Workers are in `apps/` (`api`, `app`, `dash`, `gate`) and the shared packages are in `packages/`. `packages/subgraphs/*` builds independently and does not join the pnpm workspace. `skills/` holds agent skills to install, such as MCP setup. `.archive/` holds retired code, such as the Substreams packages, and is not built or tested.
 
-`packages/subgraphs/*` builds independently and does not join the pnpm workspace. `.archive/` is not built or tested.
-
-Stack: Cloudflare Workers built with Void (Hono handlers, Drizzle, D1, R2), Preact, viem, valibot, `@noble` crypto, EAS on Base. The protocol surface of the core loop is EAS. fuda runs one deployment per chain and they never share state — Base Sepolia today, Base mainnet at the cutover; see [Environments](./docs/architecture.md#environments).
+The protocol surface of the core loop is EAS. fuda runs one deployment per chain and they never share state — Base Sepolia today, Base mainnet at the cutover; see [Environments](./docs/architecture.md#environments).
 
 ## Quick start
 
@@ -133,15 +110,12 @@ Then ask the agent to connect to fuda. It walks you through registering the app 
 - **Architecture**
   - [Architecture overview](./docs/architecture.md) — components, authority and trust boundaries, environments, configuration
   - [Glossary](./docs/CONTEXT.md) — the one-name-per-concept vocabulary the specs, code, and UI share (level vs path, Right vs Pass, Device wallet vs Crypto wallet)
-- **Specifications** ([index](./docs/specs/README.md))
-  - [Attestation model](./docs/specs/attestation-model.md) — Entitlement, IssuerDelegation, Attendance, lifecycle, the EAS/D1 authority boundary
-  - [Pass types and flows](./docs/specs/pass-types-and-flows.md) — templates, wallet roles, standard issuance, the gate protocol
-  - [MCP server](./docs/specs/mcp.md) — connecting an agent, tokens bound to the server, the tools
-  - [ENS naming](./docs/specs/ens-naming.md) — the name hierarchy, the member number, what a name resolves to, name lifecycle
+- **Specifications** — [index](./docs/specs/README.md): attestation model, pass types and flows, connected apps, MCP server, card requirements, ENS naming
 - **Integrations**
   - [The Graph](./docs/integrations/thegraph.md) — rights indexing, the archived Substreams packages, and verification evidence
   - [ENS](./docs/integrations/ens.md) — venue and member names on the ENSv2 Sepolia deployment, the sponsored claim, and live resolution evidence
   - [World ID](./docs/integrations/worldid.md) — the Verified Human badge: where it sits, what the proof must satisfy, and what the vendor's edge does undocumented
+  - [Figma Make](./docs/integrations/figma-make.md) — a store's own browser app creating its cards through a connected app
 - **Operations**
   - [Runbook](./docs/runbook.md) — local development, one-time Cloudflare and Base setup, secrets, deploy order
   - [Agent guidance](./AGENTS.md) — repository workflow and verification

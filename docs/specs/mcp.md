@@ -20,18 +20,15 @@ An approval names one Issuer and lasts 30 days. There are no refresh tokens. Log
 
 ## Transport
 
-`POST /mcp` takes one JSON-RPC message and answers with one JSON object. The server speaks protocol revision `2025-11-25` and keeps no session and no stream. `GET` and `DELETE` answer `405`. A request naming a method the server does not implement answers `404` with JSON-RPC error `-32601`. From that error, a client probing a later revision learns to fall back to `initialize`. A notification answers `202`.
+`POST /mcp` takes one JSON-RPC message and answers with one JSON object. The server keeps no session and no stream (`apps/api/src/handlers/mcp.ts`). A request naming a method the server does not implement answers `404` with JSON-RPC error `-32601`, so a client probing a later protocol revision learns to fall back to `initialize`.
 
 Any request carrying an `Origin` header answers `403`. No browser page calls this server, and its path is outside the connected-app CORS allow-list.
 
 ## Authorization
 
-| Route | Answer |
-| --- | --- |
-| `GET /.well-known/oauth-protected-resource/mcp` | RFC 9728 metadata: the resource and its authorization server |
-| `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata: the dashboard's consent page and the api's token endpoint |
+The server publishes RFC 9728 protected-resource metadata and RFC 8414 authorization-server metadata under `/.well-known/` (`apps/api/src/handlers/mcp.ts`). The authorization server is the dashboard's consent page and the api's token endpoint.
 
-Approval and token exchange are the [connected-app routes](./connected-apps.md#approval), with the `resource` parameter of RFC 8707 naming `https://api.fuda.sh/mcp`. Because the consent page and the token endpoint are on different origins, the authorization response carries `iss` (RFC 9207). Codex refuses to log in without it.
+Approval and token exchange are the [connected-app routes](./connected-apps.md#approval), with the `resource` parameter of RFC 8707 naming `https://api.fuda.sh/mcp`. Because the consent page and the token endpoint are on different origins, the authorization response carries `iss` (RFC 9207). Codex refuses to log in without it. Approval and token exchange are the [connected-app routes](./connected-apps.md#approval), with the `resource` parameter of RFC 8707 naming `https://api.fuda.sh/mcp`. Because the consent page and the token endpoint are on different origins, the authorization response carries `iss` (RFC 9207). Codex refuses to log in without it.
 
 - A token is bound to what was approved. A token approved with that `resource` answers only on `/mcp`; a token approved without one answers only on `/v1/connect/*`. Each is refused on the other's routes.
 - A missing or unusable token answers `401` with `WWW-Authenticate` carrying `resource_metadata` and `scope`.
@@ -39,23 +36,20 @@ Approval and token exchange are the [connected-app routes](./connected-apps.md#a
 
 ## Tools
 
-Each tool acts for the token's one Issuer. `tools/list` shows only the tools the token's scopes allow. A broken Card rule is a tool result with `isError: true` and the same error code the routes use, such as `slug_taken` or `bad_slug`.
+Each tool acts for the token's one Issuer. The tools, their scopes and their results are in `apps/api/src/mcp/tools.ts`: `list_cards`, `create_card`, `update_card_limits`, `list_passes`, `issue_pass` and `revoke_pass`. `tools/list` shows only the tools the token's scopes allow. A broken Card rule is a tool result with `isError: true` and the same error code the routes use, such as `slug_taken` or `bad_slug`.
 
-| Tool | Scope | Result |
-| --- | --- | --- |
-| `list_cards` | `cards:read` | `{ issuer: { handle, name }, cards }`, oldest first |
-| `create_card` | `cards:write` | `{ card }`. The tool publishes the Card at once, under the same rules as `POST /issuers/cards`, and may set a `capacity`, a `record` (`offchain` by default, fixed once created) and an `identity` (`none` by default, `passkey`, `sensitive` or `address`, also fixed), and one fixed entry in `requirements`. `address` needs at least one requirement and `record: offchain`. `none` also accepts a requirement with `record: offchain`. `passkey` and `sensitive` accept none. Registries must be allowlisted |
-| `update_card_limits` | `cards:write` | `{ card }`. The tool changes only the `capacity`, `claimFrom` and `claimUntil` it is given |
-| `list_passes` | `passes:read` | `{ passes, page, summary, cardStats }`, as `GET /issuers/me/passes`; filters by `cardId`, `source` and `status` |
-| `issue_pass` | `passes:issue` | `{ uid, memberNumber, passUrl }` for one Bearer Pass under a Card, with an optional `source`. The tool answers `card_sold_out` at capacity, and `holder_must_claim` on a Card with requirements or `identity: passkey`, `sensitive` or `address`, whose holder has to claim the pass at its `claimUrl` |
-| `revoke_pass` | `passes:revoke` | `{ revoked: true, uid }`. The tool revokes one Pass on chain, and the revocation cannot be undone |
+- `create_card` publishes the Card at once, under the same rules as `POST /issuers/cards`. It may set a `capacity`, a `record`, an `identity` and one entry in `requirements`. The `record`, the `identity` and the requirement are fixed once created ([Card requirements](./card-requirements.md#rules)).
+- `update_card_limits` changes only the `capacity`, `claimFrom` and `claimUntil` it is given.
+- `list_passes` answers as `GET /issuers/me/passes` does, filtered by `cardId`, `source` and `status`.
+- `issue_pass` issues one Bearer Pass under a Card, with an optional `source`. It answers `card_sold_out` at capacity, and `holder_must_claim` on a Card with requirements or `identity: passkey`, `sensitive` or `address`, whose holder has to claim the pass at its `claimUrl`.
+- `revoke_pass` revokes one Pass on chain, and the revocation cannot be undone.
 
 A Card here also has `claimUrl`, the public page where a person gets a pass, `capacity`, and `issued`, the places its passes hold. A revoked pass frees its place. See [capacity and source](./pass-types-and-flows.md#capacity-and-source). There are two ways to hand out passes:
 
 - **Share `claimUrl`**, with `?source=<label>` added, for a flyer, a post or a newsletter. A pass is issued only when someone opens it and asks for one, inside the Card's claim window.
 - **Call `issue_pass`** for a person being arranged for, and give them `passUrl`. It ignores the claim window, so a Card whose window is closed takes invited guests only. The result leaves out the QR and the wallet links.
 
-An Issuer's budget is 100 `issue_pass` and 20 `revoke_pass` calls an hour. Beyond that budget, the tool answers `rate_limited`. `issue_pass` has no idempotency key. Each call issues a new Pass, so a client checks `list_passes` after an unclear failure. `revoke_pass` can be repeated safely.
+An Issuer has an hourly budget of `issue_pass` and `revoke_pass` calls, and beyond it the tool answers `rate_limited`. `issue_pass` has no idempotency key. Each call issues a new Pass, so a client checks `list_passes` after an unclear failure. `revoke_pass` can be repeated safely.
 
 ## Approving passes
 
@@ -66,6 +60,6 @@ The server's challenge asks for every scope. The consent page lists them and lea
 - **MCP clients are connected apps.** The Operator registers the client in the dashboard, and only the registering account may approve it. Support for clients that register themselves waits until that rule, the consent page and audit needs are decided together.
 - **Tokens are bound by `resource`.** A token for the MCP server does not answer on `/v1/connect/*`, and the reverse. An agent's token cannot be replayed from a browser page.
 - **Loopback redirects match on any port, and responses name the issuer.** Codex and OpenCode listen on a new port each login (RFC 8252), and Codex refuses a split consent page and token endpoint without `iss` (RFC 9207).
-- **A hand-written, stateless JSON-RPC endpoint.** Each POST stands alone, which suits a Worker. The official SDK brings Express, Ajv and Zod for a handful of methods. It speaks revision `2025-11-25`.
+- **A hand-written, stateless JSON-RPC endpoint.** Each POST stands alone, which suits a Worker. The official SDK brings Express, Ajv and Zod for a handful of methods.
 
 A client with no manual client ID option cannot connect yet. There is no refresh token, so the Operator re-approves an agent every 30 days.

@@ -6,10 +6,11 @@ import type {
   ConnectedAppScope,
   ConnectedAppView,
 } from '@fuda/sdk'
-import { and, asc, desc, eq, exists, gt, inArray, isNull, lt, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, exists, gt, isNull, lt, sql } from 'drizzle-orm'
 
 import { hashToken } from '../auth/session.ts'
 import { base64UrlOf } from '../base64url.ts'
+import { inBound, withinBound } from '../db/bind-chunks.ts'
 import type { Db } from '../db/client.ts'
 import {
   connectedAppEvents,
@@ -63,7 +64,7 @@ const redirectsOf = async (
     : await db
         .select()
         .from(connectedAppRedirects)
-        .where(inArray(connectedAppRedirects.clientId, [...clientIds]))
+        .where(inBound(connectedAppRedirects.clientId, withinBound(clientIds, APPS_PER_OWNER)))
         .orderBy(asc(connectedAppRedirects.redirectUri))
 
 export const listApps = async (db: Db, owner: string): Promise<ConnectedAppView[]> => {

@@ -1,3 +1,4 @@
+import type { ErrorCode } from '@fuda/sdk'
 import type { Context } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 
@@ -32,5 +33,5 @@ export const toJsonSafe = (
 export const jsonResponse = (c: Context, body: unknown, status: ContentfulStatusCode = 200): Response =>
   c.json(toJsonSafe(body), status)
 
-export const errorResponse = (c: Context, error: string, status: ContentfulStatusCode): Response =>
+export const errorResponse = (c: Context, error: ErrorCode, status: ContentfulStatusCode): Response =>
   c.json({ error }, status)

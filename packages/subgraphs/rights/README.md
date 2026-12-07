@@ -6,13 +6,11 @@ Install this package independently with its committed lockfile, then run its lif
 
 ```sh
 pnpm --ignore-workspace --dir packages/subgraphs/rights install --frozen-lockfile
-pnpm graph:prepare
-pnpm graph:codegen
-pnpm graph:test
-pnpm graph:build
 ```
 
-`graph:prepare` reads only the `EAS_SCHEMAS` and `GRAPH_START_BLOCK` values of the live `develop` target in `apps/api/targets.jsonc`. It deliberately fails while schema sets are empty or the start block is zero. Populate those values from live deployment receipts before generating a deployable `subgraph.yaml`; fixture-generated manifests and schema constants must not be committed.
+Then run the root `graph:prepare`, `graph:codegen`, `graph:test` and `graph:build` scripts.
+
+`graph:prepare` reads only the `EAS_SCHEMAS` and `GRAPH_START_BLOCK` values of the live `develop` target in `apps/api/targets.jsonc`. It fails when a schema set is empty or the start block is not positive. Fixture-generated manifests and schema constants must not be committed.
 
 `subgraph.yaml`, `src/schema-uids.ts` and `generated/` are gitignored, so a fresh clone must run `graph:prepare` and `graph:codegen` before the mappings will compile.
 
@@ -31,7 +29,7 @@ Use [`queries/smoke.graphql`](queries/smoke.graphql) with real right, delegation
 
 ## Building without production configuration
 
-Normally `graph:prepare` succeeds, because the production values are committed. When you deliberately want to build against explicit non-production UIDs — to prove the build does not depend on production configuration — use the exported preparation seam. It writes only ignored files and restores anything that was already there, even if a later command fails:
+`graph:prepare` succeeds with the committed `develop` values. When you deliberately want to build against explicit non-production UIDs — to prove the build does not depend on production configuration — use the exported preparation seam. It writes only ignored files and restores anything that was already there, even if a later command fails:
 
 ```sh
 export FUDA_GRAPH_FIXTURE="$(mktemp -d /tmp/fuda-rights-fixture.XXXXXX)"

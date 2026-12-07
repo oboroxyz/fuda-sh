@@ -15,53 +15,26 @@ API paths below are under `/v1` unless shown otherwise. The [Figma Make guide](.
 
 ## Registering an app
 
-From the dashboard's Apps page (`dash.fuda.sh/apps`), with an Operator session:
+From the dashboard's Apps page (`dash.fuda.sh/apps`), with an Operator session. The routes are under `apps/api/routes/v1/connected-apps/`. An operator lists and registers apps, deletes an app, lists the live tokens the account approved and revokes one, and reads the [Activity](#activity) list. Deleting an app deletes every code and token it holds. A revoked token stops working at once. Another account's app or grant answers `404`. A grant's `lastUsedAt` is accurate to the hour and null until first use.
 
-| Route | Answer |
-| --- | --- |
-| `GET /connected-apps` | `{ apps: ConnectedAppView[] }`, with this account's apps only |
-| `POST /connected-apps` `{ name, redirectUris }` | `201 { app }`; `400 bad_redirect_uri`, `400 bad_input`, `409 app_limit` |
-| `DELETE /connected-apps/:clientId` | `{ deleted: true }`. The route deletes the app with every code and token it holds. Another account's app answers `404` |
-| `GET /connected-apps/grants` | `{ grants: ConnectedAppGrantView[] }`, the live tokens this account approved, with `lastUsedAt`, accurate to the hour and null until first use |
-| `GET /connected-apps/activity` | `{ events: ConnectedAppEventView[] }`, the latest 50 writes this account's approved apps attempted, newest first. See [Activity](#activity) |
-| `DELETE /connected-apps/grants/:id` | `{ revoked: true }`. The token stops working at once. Another account's grant answers `404` |
-
-A name is 1–60 characters. An app has one to five redirect URIs and an account at most 20 apps. A redirect URI is an absolute `https` URL, or `http` on `localhost`, `127.0.0.1` or `[::1]`, with no fragment and no credentials. The api compares URIs exactly after URL normalization, so `https://a.example` and `https://a.example/` are one registration, while `/cb` and `/cb/` are two. On loopback `http`, the api does not compare the port, because a native client listens on whatever port is free (RFC 8252). It does compare the host, path and query, so `localhost` and `127.0.0.1` are two registrations. The client ID is `app_` followed by 32 hex characters and is not a secret.
+The name, redirect URI and app limits are `packages/sdk/src/connected-apps.ts` and `apps/api/src/connected-apps/store.ts`. A redirect URI is an absolute `https` URL, or `http` on `localhost`, `127.0.0.1` or `[::1]`, with no fragment and no credentials. The api compares URIs exactly after URL normalization, so `https://a.example` and `https://a.example/` are one registration, while `/cb` and `/cb/` are two. On loopback `http`, the api does not compare the port, because a native client listens on whatever port is free (RFC 8252). It does compare the host, path and query, so `localhost` and `127.0.0.1` are two registrations. The client ID is not a secret.
 
 ## Approval
 
 1. The app sends the browser to `https://dash.fuda.sh/oauth/authorize` with `response_type=code`, `client_id`, `redirect_uri`, `code_challenge`, `code_challenge_method=S256`, optional `scope`, optional `state` and, for an [MCP client](./mcp.md), `resource`.
 2. The consent page signs the Operator in with their passkey if needed, then asks the api `GET /oauth/authorize` with the same parameters. The answer names the app, the OAuth issuer, the redirect URI, the scopes, and the Issuers this account owns.
-3. Approval posts `POST /oauth/authorize` `{ clientId, redirectUri, codeChallenge, codeChallengeMethod: 'S256', issuerId, resource, scope, state }`. The api mints a code and answers `{ redirectTo }`, the redirect URI with `code`, `iss` (RFC 9207, the api's origin) and `state` added. The page then leaves with a full-page redirect.
+3. Approval posts `POST /oauth/authorize`, naming the chosen `issuerId`. The api mints a code and answers `{ redirectTo }`, the redirect URI with `code`, `iss` (RFC 9207, the api's origin) and `state` added. The page then leaves with a full-page redirect.
 4. Cancelling sends the browser to the redirect URI with `error=access_denied`, `iss` and the `state`.
 
-The api checks in this order, and the consent page shows the first two failures without redirecting, because the redirect URI is not yet trusted:
-
-| Failure                                                       | Answer                 |
-| ------------------------------------------------------------- | ---------------------- |
-| unknown client ID                                             | `400 invalid_client`   |
-| redirect URI not registered for the app                       | `400 bad_redirect_uri` |
-| signed-in account is not the app's owner                      | `403 not_app_owner`    |
-| unknown or repeated scope                                     | `400 invalid_scope`    |
-| `resource` other than this api's MCP server                   | `400 invalid_target`   |
-| `response_type` not `code`, or method not `S256`              | `400 invalid_request`  |
-| `issuerId` not owned by the signed-in account (approval only) | `404 not_found`        |
+The checks and their answers are in `apps/api/src/handlers/connected-apps.ts`. An unknown client ID (`400 invalid_client`) and an unregistered redirect URI (`400 bad_redirect_uri`) are checked first, and the consent page shows those two failures without redirecting, because the redirect URI is not yet trusted. An account that is not the app's owner gets `403 not_app_owner`. A `resource` other than this api's MCP server gets `400 invalid_target`. An `issuerId` the signed-in account does not own gets `404 not_found`.
 
 Both routes require an Operator session. The admin token and an access token answer `401`. No other site may frame a dashboard page (`frame-ancestors 'none'`), so a page elsewhere cannot steer a signed-in Operator's click on the approval button.
 
 ## Token exchange
 
-The app calls `POST /oauth/token` as `application/x-www-form-urlencoded` (RFC 6749) or JSON, with `grant_type=authorization_code`, `code`, `client_id`, `redirect_uri`, `code_verifier` and, for an MCP client, `resource`. The api rate-limits it with the shared hourly D1 counter.
+The app calls `POST /oauth/token` as `application/x-www-form-urlencoded` (RFC 6749) or JSON, with `grant_type=authorization_code`, `code`, `client_id`, `redirect_uri`, `code_verifier` and, for an MCP client, `resource`. The api rate-limits it with the shared hourly D1 counter. The answer carries the access token, its scope and the approved Issuer, with `cache-control: no-store`.
 
-The answer is `{ access_token, token_type: 'Bearer', expires_in, scope, issuer: { id, handle, name, logoUrl } }`, with `cache-control: no-store`. A code is single-use. The api spends it before checking it, so a wrong verifier also burns it. Errors use RFC 6749 codes:
-
-| Failure | Answer |
-| --- | --- |
-| missing or malformed parameters | `400 invalid_request` |
-| `grant_type` other than `authorization_code` | `400 unsupported_grant_type` |
-| `resource` other than this api's MCP server | `400 invalid_target` |
-| unknown client ID, or a browser `Origin` that is not one of the app's redirect-URI origins | `401 invalid_client` |
-| unknown, spent or expired code; another client's code; a different redirect URI; a `resource` other than the one approved; a wrong verifier; an Issuer whose owner changed since approval | `400 invalid_grant` |
+A code is single-use. The api spends it before checking it, so a wrong verifier also burns it. Errors use RFC 6749 codes. `invalid_grant` covers an unknown, spent or expired code, another client's code, a different redirect URI, a `resource` other than the one approved, a wrong verifier, and an Issuer whose owner changed since approval. `invalid_client` (`401`) covers an unknown client ID and a browser `Origin` that is not one of the app's redirect-URI origins. A bad `grant_type`, a bad `resource` and malformed parameters answer `unsupported_grant_type`, `invalid_target` and `invalid_request` (`400`).
 
 Presenting a spent code again also ends the token that code issued, because one of the two callers should not have had it. A new token replaces any live token for the same app, Issuer and resource, so logging in again leaves one approval. A client ID used from two devices therefore keeps only the latest. Register one app per device to keep both.
 
@@ -71,26 +44,13 @@ Presenting a spent code again also ends the token that code issued, because one 
 
 Every route takes `Authorization: Bearer <access_token>` and answers `cache-control: no-store`. A missing, unknown, revoked or expired token answers `401 unauthorized` with `WWW-Authenticate: Bearer error="invalid_token"`. A browser `Origin` outside the token's own app origins is refused the same way, so a token copied into another site's page fails there. A token lacking the route's scope answers `403 insufficient_scope`.
 
-| Route | Scope | Answer |
-| --- | --- | --- |
-| `GET /connect/issuer` | any | `{ issuer: IssuerView, publicUrl, scope }` |
-| `GET /connect/cards` | `cards:read` | `{ cards: CardView[], publicUrl }`, oldest first |
-| `POST /connect/cards` | `cards:write` | `201 { card, issuer, publicUrl }`; `400 bad_slug`, `400 bad_input`, `409 slug_taken` |
-| `GET /connect/cards/:cardId` | `cards:read` | `{ card: CardView, url }`, where `url` is the Card's public page |
+The routes are under `apps/api/routes/v1/connect/`. `GET /connect/issuer` takes any scope. Reading Cards needs `cards:read`, and `POST /connect/cards` needs `cards:write`.
 
 A token approved with a `resource` answers on [`/mcp`](./mcp.md) and not on these routes. A token stops working when it is revoked, when its app is deleted, when it expires, when its code is presented again, when a newer approval replaces it, or when its Issuer's owner address no longer matches the address that approved it.
 
 ## Scopes
 
-| Scope | Allows |
-| --- | --- |
-| `cards:read` | reading the approved Issuer's Cards |
-| `cards:write` | creating Cards for the approved Issuer |
-| `passes:read` | the [MCP server](./mcp.md)'s pass list for the approved Issuer |
-| `passes:issue` | the MCP server's pass issuing for the approved Issuer |
-| `passes:revoke` | the MCP server's pass revoking for the approved Issuer. The Operator opts in on the consent page |
-
-An empty `scope` requests `cards:read` and `cards:write`. A client asks for pass scopes by name. The token carries exactly the scopes approved. The consent page lists them, and the routes here use only the card scopes.
+The scopes are `CONNECTED_APP_SCOPES` in `packages/sdk/src/connected-apps.ts`: `cards:read`, `cards:write`, and the [MCP server](./mcp.md)'s `passes:read`, `passes:issue` and `passes:revoke`. The Operator opts in to `passes:revoke` on the consent page. An empty `scope` requests `cards:read` and `cards:write`. A client asks for pass scopes by name. The token carries exactly the scopes approved. The consent page lists them, and the routes here use only the card scopes.
 
 ## Activity
 
@@ -98,10 +58,7 @@ The api records every write an approved app attempts: `create_card`, `update_car
 
 ## Lifetimes
 
-| Item               | Lifetime               |
-| ------------------ | ---------------------- |
-| authorization code | 10 minutes, single-use |
-| access token       | 30 days                |
+An authorization code lives 10 minutes and is single-use. An access token lives 30 days. Both are constants in `apps/api/src/connected-apps/store.ts`.
 
 A daily job deletes access tokens once their expiry or revocation is at least 24 hours old. The grace period exceeds the ten-minute code lifetime. Live tokens remain available for code replay detection even after their code expires or is deleted. Deleting a dead token cannot make its code redeemable again. Expired code rows are already deleted when a new code is minted.
 

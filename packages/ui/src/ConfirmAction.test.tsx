@@ -53,6 +53,31 @@ describe(ConfirmAction, () => {
     expect(confirm).toHaveBeenCalledOnce()
   })
 
+  it('returns focus to the opener however the dialog closes, such as Escape', async () => {
+    const { dispose, host } = mount(
+      <ConfirmAction
+        label="Sign out"
+        title="Leave?"
+        description="Sign out of this device."
+        cancelLabel="Cancel"
+        confirmLabel="Confirm"
+        onConfirm={() => {}}
+      />,
+    )
+    disposers.push(dispose)
+    const dialog = host.querySelector('dialog')!
+    const opener = host.querySelector('button')!
+    await settle(() => {
+      opener.click()
+    })
+    await settle(() => {
+      dialog.close()
+    })
+    await vi.waitFor(() => {
+      expect(document.activeElement).toBe(opener)
+    })
+  })
+
   it('labels the dialog by ids that stay stable across a rerender', () => {
     const view = (
       <ConfirmAction
