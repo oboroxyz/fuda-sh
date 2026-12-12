@@ -10,6 +10,7 @@ allowBuilds:
   # Void's local DB commands open the same D1 SQLite file as the dev server.
   better-sqlite3: true
   esbuild: true
+  protobufjs: false
   workerd: true
 # vite-plus pins oxlint/oxfmt exactly; ultracite floats. Without these overrides
 # two oxlint copies get installed and the ultracite presets' OxlintConfig type

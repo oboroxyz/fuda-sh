@@ -35,9 +35,13 @@
     "test": "pnpm ci:test && vp run --filter './apps/*' --filter './packages/*' test && pnpm --filter api test:scripts",
     "test:oracles": "pnpm --filter api test run .oracle.test.ts",
     "e2e": "pnpm --filter @fuda/e2e e2e",
-    "verify": "packages/e2e/scripts/fuda-verify"
+    "verify": "packages/e2e/scripts/fuda-verify",
+    "verify:formal": "pnpm verify:quint && pnpm verify:lean",
+    "verify:quint": "sh formal/verify-quint.sh",
+    "verify:lean": "sh formal/verify-lean.sh"
   },
   "devDependencies": {
+    "@informalsystems/quint": "0.35.0",
     "@types/node": "^24.19.2",
     "esbuild": "^0.28.2",
     "fallow": "^3.48.0",

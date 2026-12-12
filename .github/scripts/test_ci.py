@@ -99,6 +99,14 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan['packages'], ['apps/api'])
         self.assertTrue(plan['subgraph'])
 
+    def test_formal_changes_select_api_and_its_capacity_checks(self):
+        for name in ['Capacity.lean', 'capacity.qnt', 'lean-toolchain', 'verify-quint.sh']:
+            with self.subTest(name=name):
+                path = 'formal/' + name
+                self.write(path)
+                self.assertEqual(self.plan()['packages'], ['apps/api'])
+                (self.root / path).unlink()
+
     def test_api_source_change_runs_dash_error_copy(self):
         self.write('apps/api/src/handlers/auth.ts')
         self.assertEqual(self.plan()['packages'], ['apps/api', 'apps/dash'])

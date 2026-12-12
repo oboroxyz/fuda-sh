@@ -331,12 +331,23 @@ Install the workspace and the [independent Subgraph dependencies](#20-pull-reque
 | --- | --- |
 | `pnpm check` | Formatting, lint and types, including the Subgraph scripts. |
 | `pnpm test` | Repository policies, CI selection, workspace tests including Oracles, and API scripts. |
+| `pnpm verify:formal` | [Card capacity](#verify-card-capacity) in Quint and Lean. CI runs this separately when it selects the API. |
 | `pnpm fallow:audit` | Findings introduced since `origin/main`. |
 | `pnpm graph:test:scripts` | Subgraph manifest generation. Run the [Subgraph build and mapping tests](#20-pull-request-checks-and-repository-maintenance) separately. |
 | `pnpm e2e` | Browser journeys through the local stack. Run after frontend or API route changes. |
 | `pnpm verify` | Start and inspect a single local stack or record a custom journey. Run `pnpm verify up gate` and finish with `pnpm verify down`. |
 
 Run the browser stack separately from `pnpm test`. The stack temporarily writes local values to Void lockfiles that the repository policy tests check.
+
+### Verify card capacity
+
+Run `pnpm verify:formal` from the repository root. Install Java 21 or later for Apalache. The first run needs network access. Quint downloads Apalache. [Elan](https://github.com/leanprover/elan) selects [the pinned Lean version](../formal/lean-toolchain). On Linux x64 without Lean, the script uses `curl`, `sha256sum`, `tar` and `zstd` to download and verify the release, then caches it under `node_modules/.cache`. The regular `pnpm test` command requires neither tool.
+
+- `pnpm verify:quint` checks [the model](../formal/capacity.qnt) for three issuance attempts competing for two places. Six steps cover a missing receipt, a successful issue, a revoke and a retry, including the two reservations. The check also requires a counterexample when a retry can release a second place.
+- `pnpm verify:lean` checks [the proof](../formal/Capacity.lean) for any fixed finite capacity and any finite history of the modeled transitions. The counter must equal the number of occupied places and stay within capacity. Repeating a revoke must preserve the counter.
+- `pnpm --filter api test run src/issue/issue-for-card.test.ts` exercises [the implementation](../apps/api/src/issue/issue-for-card.test.ts) with local D1 and a simulated chain. It checks that two claims racing for the remaining place yield one success after a revoke retry.
+
+Keep both models aligned with [reservation and failure handling](../apps/api/src/issue/issue-for-card.ts), [release](../apps/api/src/issue/release-place.ts) and [revocation](../apps/api/src/passes/revoke-pass.ts). Each guarded D1 update or batch is atomic. Pending, active and consumed Rights occupy a place. A confirmed failure releases it. A missing receipt or an issued Right without a member row keeps its place. The models leave those cases unresolved. They do not prove eventual recovery, changes to capacity, or that the SQL implements the transitions.
 
 ### Replay a stamp ledger failure
 

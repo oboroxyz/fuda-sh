@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 GRAPH = 'packages/subgraphs/rights'
 # Test inputs outside the workspace dependency graph.
 TEST_INPUTS = {
+    'formal/*': 'apps/api',
     GRAPH + '/tests/fixtures/*': 'apps/api',
     'apps/app/src/cookie-names.ts': 'apps/api',
     'apps/app/src/server/member-api.ts': 'apps/api',
@@ -54,7 +55,7 @@ def make_plan(root, base=None):
     touched = {owner for owner in owners if any(path.startswith(owner + '/') for path in changed)}
     touched.update(consumer for pattern, consumer in TEST_INPUTS.items()
                    if any(fnmatchcase(path, pattern) and not path.endswith('.test.ts') for path in changed))
-    known = (*owners, GRAPH)
+    known = (*owners, GRAPH, 'formal')
     full = base is None or any(not any(path.startswith(owner + '/') for owner in known) for path in changed)
     # Both graphs matter when a package or dependency is removed in the PR.
     affected_names = {name for graph in [current, previous] for path, (name, _) in graph.items() if path in touched}
