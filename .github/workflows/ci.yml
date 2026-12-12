@@ -138,6 +138,23 @@ jobs:
           PACKAGE_PATH: ${{ matrix.package }}
         run: python3 .github/scripts/ci.py package "$PACKAGE_PATH"
 
+  formal:
+    name: Verify card capacity
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.packages), 'apps/api')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
+      - name: Check Quint and Lean
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          pnpm verify:formal
+
   subgraph:
     name: Subgraph
     needs: plan
@@ -155,7 +172,7 @@ jobs:
       - run: pnpm graph:codegen
       - run: pnpm graph:build
       - name: Test manifest generation
-        run: pnpm --ignore-workspace --dir packages/subgraphs/rights exec vitest run scripts
+        run: pnpm graph:test:scripts
       - name: Install Matchstick runtime library
         run: sudo apt-get update && sudo apt-get install -y libpq5
       - run: pnpm graph:test --version 0.6.0
@@ -163,7 +180,7 @@ jobs:
   ci:
     name: CI
     if: always()
-    needs: [plan, lockfile, zizmor, dependency-review, checks, fallow, packages, subgraph]
+    needs: [plan, lockfile, zizmor, dependency-review, checks, fallow, packages, formal, subgraph]
     runs-on: ubuntu-22.04
     timeout-minutes: 2
     steps:

@@ -24,6 +24,7 @@ class SelectionTests(unittest.TestCase):
         ]:
             self.write(path + '/package.json', json.dumps({'name': name, 'dependencies': deps}))
             self.write(path + '/src/code.ts', 'export const value = 1\n')
+        self.write('apps/app/src/server/member-api.ts')
         self.write('packages/subgraphs/rights/package.json', '{"name":"graph"}')
         self.write('.archive/substreams/erc5564/Cargo.toml', '[package]')
         self.write('README.md', '# fixture\n')
@@ -69,8 +70,8 @@ class SelectionTests(unittest.TestCase):
                          ['apps/api', 'apps/app', 'apps/dash', 'packages/libs'])
 
     def test_renamed_file_checks_both_packages(self):
-        self.git('mv', 'apps/app/src/code.ts', 'apps/dash/src/moved.ts')
-        self.assertEqual(self.plan()['packages'], ['apps/app', 'apps/dash'])
+        self.git('mv', 'apps/app/src/server/member-api.ts', 'apps/dash/src/moved.ts')
+        self.assertEqual(self.plan()['packages'], ['apps/api', 'apps/app', 'apps/dash'])
 
     def test_global_lockfile_change_runs_every_lane(self):
         self.write('pnpm-lock.yaml')
@@ -97,6 +98,31 @@ class SelectionTests(unittest.TestCase):
         plan = self.plan()
         self.assertEqual(plan['packages'], ['apps/api'])
         self.assertTrue(plan['subgraph'])
+
+    def test_formal_changes_select_api_and_its_capacity_checks(self):
+        for name in ['Capacity.lean', 'capacity.qnt', 'lean-toolchain', 'verify-quint.sh']:
+            with self.subTest(name=name):
+                path = 'formal/' + name
+                self.write(path)
+                self.assertEqual(self.plan()['packages'], ['apps/api'])
+                (self.root / path).unlink()
+
+    def test_api_source_change_runs_dash_error_copy(self):
+        self.write('apps/api/src/handlers/auth.ts')
+        self.assertEqual(self.plan()['packages'], ['apps/api', 'apps/dash'])
+
+    def test_api_tests_do_not_run_dash(self):
+        self.write('apps/api/src/code.test.ts')
+        self.write('apps/api/test/code.test.ts')
+        self.assertEqual(self.plan()['packages'], ['apps/api'])
+
+    def test_member_cookie_change_runs_api_security_boundaries(self):
+        self.write('apps/app/src/cookie-names.ts')
+        self.assertEqual(self.plan()['packages'], ['apps/api', 'apps/app'])
+
+    def test_unrelated_app_change_only_runs_app(self):
+        self.write('apps/app/src/code.ts')
+        self.assertEqual(self.plan()['packages'], ['apps/app'])
 
     def test_independent_graph_change_does_not_run_workspace_tests(self):
         self.write('packages/subgraphs/rights/src/mapping.ts')
