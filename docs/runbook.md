@@ -323,6 +323,35 @@ Run `pnpm migrate:local` after pulling new database migrations. The local api si
 
 For SSH previews, Dash binds explicitly to IPv4 loopback (`127.0.0.1:5175`) so a tunnel targeting that address works even when the host resolves `localhost` to IPv6. In Moshi, select port 5175 from the browser-preview picker and use the URL it opens. The browser sends every api call to `/api` on the preview origin, and the dashboard's own Worker forwards it to the api at `API_BASE_URL` (`http://localhost:8787` in `pnpm --filter dash dev`). Only port 5175 needs forwarding. The dev script also sets `VOID_INSPECTOR_PORT=false`, because the api's Void dev server already holds the inspector port.
 
+### Choose a local check
+
+Install the workspace and the [independent Subgraph dependencies](#20-pull-request-checks-and-repository-maintenance) before the full checks.
+
+| Command | What it checks |
+| --- | --- |
+| `pnpm check` | Formatting, lint and types, including the Subgraph scripts. |
+| `pnpm test` | Repository policies, CI selection, workspace tests including Oracles, and API scripts. |
+| `pnpm fallow:audit` | Findings introduced since `origin/main`. |
+| `pnpm graph:test:scripts` | Subgraph manifest generation. Run the [Subgraph build and mapping tests](#20-pull-request-checks-and-repository-maintenance) separately. |
+| `pnpm e2e` | Browser journeys through the local stack. Run after frontend or API route changes. |
+| `pnpm verify` | Start and inspect a single local stack or record a custom journey. Run `pnpm verify up gate` and finish with `pnpm verify down`. |
+
+Run the browser stack separately from `pnpm test`. The stack temporarily writes local values to Void lockfiles that the repository policy tests check.
+
+### Replay a stamp ledger failure
+
+`pnpm test:oracles` runs just the API oracle tests. The API test job already runs them in workerd with local D1. The [ledger oracle](../apps/api/test/stamp-ledger.oracle.test.ts) sends adjustments and redemptions for two passes, then compares each reply and both ledgers with the [Stamp rules](./specs/pass-types-and-flows.md). Fixed histories cover retries and conflicting request IDs. Generated histories vary the order. Calibrations feed the checker wrong results to confirm it rejects them.
+
+Use the seed from the failing run to repeat the generated histories. For a single counterexample, copy all four variables from the failure's `Replay` line before `pnpm test:oracles`. These commands show how to replay a seed, select one history, or increase the number of generated histories.
+
+```sh
+ORACLE_SEED=9876 pnpm test:oracles --reporter=verbose
+ORACLE_SEED=9876 ORACLE_PATH=0 ORACLE_PROPERTY=stamp-ledger ORACLE_UNIT='random seed: generated' pnpm test:oracles
+ORACLE_RUNS_MULTIPLIER=5 pnpm test:oracles
+```
+
+The oracle sends requests in sequence. Keep simultaneous redemption tests in [the ledger examples](../apps/api/test/stamp-ledger.test.ts) and admission races in [the interleaving tests](../apps/api/test/admission-interleavings.test.ts).
+
 ### End-to-end tests
 
 `pnpm e2e` runs the browser suite in `packages/e2e` against a real local stack. It runs gate, then dash, then app, and stops at the first surface that fails. `pnpm e2e gate` runs one surface. Flags after `--` go to `e2e run`, for example `pnpm e2e app -- --headed`. The first run downloads Chromium into the Playwright cache.
@@ -595,6 +624,10 @@ Apply `0034_expired_auth_rows.sql`, which adds indexes for all five retention pr
 ## 20. Pull request checks and repository maintenance
 
 `.github/workflows/ci.yml` runs on every pull request, and `workflow_dispatch` runs every lane. It never deploys or uses chain-write credentials. `.github/scripts/ci.py` selects the lanes, reading dependency declarations from both the base and the proposed tree so a removal does not hide an affected consumer. The `fallow` job fails only on findings the pull request introduces. `.fallowrc.json` lists Void's file-routed entry points, which Fallow does not detect, and leaves out the independently built Subgraph project. Run `pnpm fallow:audit` to reproduce the job against `origin/main`, or `pnpm fallow` to see every existing finding.
+
+The planner also tracks files that tests read across packages in `TEST_INPUTS`. API source changes run the dashboard error message tests. Changes to the member proxy or its cookie names run the API security tests. Subgraph fixture changes run the API codec tests.
+
+The Subgraph job runs `pnpm graph:prepare`, `pnpm graph:codegen`, `pnpm graph:build`, `pnpm graph:test:scripts` and `pnpm graph:test --version 0.6.0`.
 
 Reproduce selection and checks from the repository root. For a full or Subgraph check, first install its dependencies with `pnpm --ignore-workspace --dir packages/subgraphs/rights install --frozen-lockfile --config.minimumReleaseAge=4320`:
 

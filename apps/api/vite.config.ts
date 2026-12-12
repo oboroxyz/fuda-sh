@@ -31,6 +31,13 @@ export default defineConfig({
     alias: [{ find: /^void$/u, replacement: fileURLToPath(import.meta.resolve('void/handler')) }],
   },
   test: {
+    env: Object.fromEntries(
+      Object.entries(process.env).filter(([key]) =>
+        ['ORACLE_SEED', 'ORACLE_PATH', 'ORACLE_PROPERTY', 'ORACLE_UNIT', 'ORACLE_RUNS_MULTIPLIER'].includes(
+          key,
+        ),
+      ),
+    ),
     include: ['test/**/*.test.ts', 'src/**/*.test.ts'],
     setupFiles: ['./test/setup.ts'],
   },

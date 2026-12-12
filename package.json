@@ -22,6 +22,7 @@
     "graph:build": "pnpm --ignore-workspace --dir packages/subgraphs/rights run build",
     "graph:codegen": "pnpm --ignore-workspace --dir packages/subgraphs/rights run codegen",
     "graph:prepare": "pnpm --ignore-workspace --dir packages/subgraphs/rights run graph:prepare",
+    "graph:test:scripts": "pnpm --ignore-workspace --dir packages/subgraphs/rights exec vitest run scripts",
     "graph:test": "pnpm --ignore-workspace --dir packages/subgraphs/rights run test",
     "lint": "vp lint",
     "lint:fix": "vp lint --fix",
@@ -32,6 +33,7 @@
     "fallow": "fallow",
     "fallow:audit": "fallow audit --base origin/main",
     "test": "pnpm ci:test && vp run --filter './apps/*' --filter './packages/*' test && pnpm --filter api test:scripts",
+    "test:oracles": "pnpm --filter api test run .oracle.test.ts",
     "e2e": "pnpm --filter @fuda/e2e e2e",
     "verify": "packages/e2e/scripts/fuda-verify"
   },

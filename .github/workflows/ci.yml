@@ -155,7 +155,7 @@ jobs:
       - run: pnpm graph:codegen
       - run: pnpm graph:build
       - name: Test manifest generation
-        run: pnpm --ignore-workspace --dir packages/subgraphs/rights exec vitest run scripts
+        run: pnpm graph:test:scripts
       - name: Install Matchstick runtime library
         run: sudo apt-get update && sudo apt-get install -y libpq5
       - run: pnpm graph:test --version 0.6.0
