@@ -30,7 +30,7 @@ const issuedUid = async (db: ReturnType<typeof getDb>) => {
   return rightUid(active.attestationUid)
 }
 
-const setup = async (record: 'onchain' | 'offchain' = 'onchain') => {
+const setup = async (record: 'onchain' | 'offchain' = 'onchain', capacity = 1) => {
   const db = getDb({ DB: env.DB })
   const issuer = { handle: 'receipt-test', id: 'receipt-test' }
   await db.insert(issuers).values({
@@ -43,13 +43,13 @@ const setup = async (record: 'onchain' | 'offchain' = 'onchain') => {
   const card = await db
     .insert(cards)
     .values({
-      capacity: 1,
+      capacity,
       category: 'ticket',
       createdAt: NOW,
       id: 'receipt-card',
       issuerId: issuer.id,
       record,
-      title: 'One place',
+      title: 'Limited places',
     })
     .returning()
     .get()
@@ -70,6 +70,23 @@ const setup = async (record: 'onchain' | 'offchain' = 'onchain') => {
     return await response.json()
   }
   return { chain, db, issue, revoke }
+}
+
+type Fixture = Awaited<ReturnType<typeof setup>>
+
+const issueWithoutReceipt = async (chain: Fixture['chain'], issue: Fixture['issue']) => {
+  chain.unknownAttestOutcome = true
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    await expect(issue()).resolves.toStrictEqual({ error: 'chain_error', ok: false })
+    expect(log).toHaveBeenCalledWith('attest outcome unknown', {
+      cardId: 'receipt-card',
+      txHash: chain.txs[0],
+    })
+  } finally {
+    chain.unknownAttestOutcome = false
+    log.mockRestore()
+  }
 }
 
 describe(issueForCard, () => {
@@ -131,6 +148,21 @@ describe(issueForCard, () => {
     },
   )
 
+  it('keeps an unresolved place when a different Right is revoked twice', async () => {
+    const { chain, db, issue, revoke } = await setup('onchain', 2)
+    await issueWithoutReceipt(chain, issue)
+    await expect(issue()).resolves.toMatchObject({ ok: true })
+    const uid = await issuedUid(db)
+    expect([await revoke(uid), await revoke(uid)]).toStrictEqual([{ ok: true }, { ok: true }])
+    await expect(db.select({ reserved: cards.reserved }).from(cards)).resolves.toStrictEqual([
+      { reserved: 1 },
+    ])
+
+    const claims = await Promise.all([issue(), issue()])
+    expect(claims).toContainEqual({ error: 'card_sold_out', ok: false })
+    expect(claims).toContainEqual(expect.objectContaining({ ok: true }))
+  })
+
   it('keeps a consumed place until revoke and never releases below zero', async () => {
     const { db, issue, revoke } = await setup()
     await issue()
@@ -150,23 +182,12 @@ describe(issueForCard, () => {
 
   it('keeps the place and logs the tx hash when a broadcast attest has no receipt', async () => {
     const { chain, db, issue } = await setup()
-    chain.unknownAttestOutcome = true
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
-    try {
-      await expect(issue()).resolves.toStrictEqual({ error: 'chain_error', ok: false })
-      expect(log).toHaveBeenCalledWith('attest outcome unknown', {
-        cardId: 'receipt-card',
-        txHash: chain.txs[0],
-      })
-      await expect(db.select().from(members)).resolves.toStrictEqual([])
-      await expect(db.select({ reserved: cards.reserved }).from(cards)).resolves.toStrictEqual([
-        { reserved: 1 },
-      ])
-      chain.unknownAttestOutcome = false
-      await expect(issue()).resolves.toStrictEqual({ error: 'card_sold_out', ok: false })
-    } finally {
-      log.mockRestore()
-    }
+    await issueWithoutReceipt(chain, issue)
+    await expect(db.select().from(members)).resolves.toStrictEqual([])
+    await expect(db.select({ reserved: cards.reserved }).from(cards)).resolves.toStrictEqual([
+      { reserved: 1 },
+    ])
+    await expect(issue()).resolves.toStrictEqual({ error: 'card_sold_out', ok: false })
   })
 
   it('releases the place when attest fails without minting, so another claim can issue', async () => {

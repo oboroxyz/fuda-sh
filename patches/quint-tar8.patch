@@ -1,0 +1,10 @@
+diff --git a/dist/src/download.js b/dist/src/download.js
+--- a/dist/src/download.js
++++ b/dist/src/download.js
+@@ -124,5 +124,5 @@
+         try {
+             fs_1.default.mkdirSync(unpackDir);
+-            await (0, promises_1.pipeline)(fs_1.default.createReadStream(archive), tar.extract({ cwd: unpackDir, strict: true }));
++            await tar.extract({ file: archive, cwd: unpackDir, strict: true });
+         }
+         catch (error) {
