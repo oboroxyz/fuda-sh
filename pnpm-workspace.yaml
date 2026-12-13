@@ -24,9 +24,14 @@ allowBuilds:
 # unifies the types (see vite-plus docs/guide/migrate-rules.md "Vite and
 # Overrides").
 overrides:
+  # Quint 0.35 still requests tar 7, which has no patched release for GHSA-7c32-79xj-j3jp.
+  '@informalsystems/quint@0.35.0>tar': '8.1.6'
   oxlint: '=1.91.0'
   oxfmt: '=0.76.0'
   vite@*: npm:@voidzero-dev/vite-plus-core@1.5.0
+# tar 8 takes the verified archive as a file instead of returning a writable stream.
+patchedDependencies:
+  '@informalsystems/quint@0.35.0': patches/quint-tar8.patch
 minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
   # Void 1.12.0 (2026-11-26) and the fresh releases it requires, adopted before the age window passed.
