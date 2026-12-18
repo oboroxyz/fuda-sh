@@ -42,11 +42,11 @@
   },
   "devDependencies": {
     "@informalsystems/quint": "0.35.0",
-    "@types/node": "^24.19.2",
+    "@types/node": "^24.19.5",
     "esbuild": "^0.28.2",
-    "fallow": "^3.48.0",
+    "fallow": "^3.58.0",
     "happy-dom": "21.0.4",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "ultracite": "^7.12.4",
     "vite-plus": "^1.5.0"
